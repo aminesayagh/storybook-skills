@@ -1,6 +1,6 @@
 ---
 name: component-variations
-description: List a component's variations (its states) in text, ask four questions of each, and write the confirmed list to design/<component>.variations.md — before anything is drawn. Starts from the validated wireframe on the project's conception board. Also compares that list with the wireframe, the design and the Storybook stories, and names what is missing on either side. Use when the user asks to list, review or confirm the variations, states or cases of a component before drawing it, or to check that the design and the stories hold every variation of the list. Not for drawing (figcraft) or for writing the Storybook page.
+description: List a component's variations (its states) in text, ask four questions of each, and write the confirmed list to the project's notes vault (Variations/<Component>.md) — before anything is drawn. Starts from the validated wireframe on the project's conception board. Also compares that list with the wireframe, the design and the Storybook stories, and names what is missing on either side. Use when the user asks to list, review or confirm the variations, states or cases of a component before drawing it, or to check that the design and the stories hold every variation of the list. Not for drawing (figcraft) or for writing the Storybook page.
 ---
 
 # Component variations
@@ -45,7 +45,7 @@ Show only the variations where a question raises something: the code, the questi
 
 Only after the user confirms the list. Before that, the list stays in the chat.
 
-`design/<component>.variations.md`, beside the design file. The Storybook skill reads the same file. Format:
+In the project's notes vault, `Projects/<YY-MM Name>/Variations/<Component>.md`, beside `Grammar.md` and `Avatars/`, linked from `Index.md` under Spec. The list is conception work, a spec of the project, so it lives with the other specs, not in the code (the user, 2026-12-25). The Storybook skill reads the same file. Format:
 
 ```markdown
 # Task card
@@ -74,7 +74,7 @@ Confirmed 2026-12-25.
 ## 6. Compare with the wireframe, the design and the stories
 
 ```sh
-python3 scripts/variations.py design/task-card.variations.md --board board.excalidraw --design design/app.figcraft --under "Task card" --stories 'src/**/*.stories.tsx'
+python3 scripts/variations.py "$VAULT/Projects/26-12 Todo/Variations/Task card.md" --board board.excalidraw --design design/app.figcraft --under "Task card" --stories 'src/**/*.stories.tsx'
 ```
 
 - `--board`: every state of the widgets the `Wireframe:` line declares (or a line refers to) that the list doesn't name and `## Left out` doesn't name either; and every wireframe code of the list that isn't on the board. It reads the board's titles only (widgets in blue `#1971c2`, states in orange `#f08c00`, as the board tools draw them); a copy of the board is enough. A list without the `Wireframe:` line fails.

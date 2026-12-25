@@ -4,7 +4,7 @@
   variations.py LIST [--board FILE.excalidraw] [--design FILE.figcraft [--under NAME]] [--stories GLOB] [--code REGEX]
   variations.py --check            self-check on invented data
 
-LIST is the component's file, design/<component>.variations.md (format in SKILL.md): a variation is a line
+LIST is the component's file in the notes vault, Projects/<YY-MM Name>/Variations/<Component>.md (format in SKILL.md): a variation is a line
   - **B01** (W12.1) What is on screen. Next: the one next action.
 under a "## " section; (W12.1) is its state on the wireframe, (new) when the wireframe has none.
 A line without it (the first format) still reads. Prints, per code, whether it is in the list, in the design and in the stories,
