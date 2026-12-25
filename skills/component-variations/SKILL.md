@@ -11,7 +11,7 @@ Nothing is drawn before the user confirms the list. Most corrections came after 
 
 A design starts from the validated wireframe on the project's conception board (user, 2026-12-25). The wireframe comes first.
 
-1. **The wireframe.** Find the component's box on the project's board (an Excalidraw file): a widget titled `W12 · Name`, its states titled `W12.1 · …`. Read it in full, and look at its drawings as pictures: export them, don't stop at the box titles.
+1. **The wireframe.** Find the component's box on the project's board (an Excalidraw file): a widget titled `W12 · Name`, its states titled `W12.1 · …`. A component can span several widgets: write down which ones make it up (W02, W06, W11), so that none is forgotten. Read each in full, and look at its drawings as pictures: export them, don't stop at the box titles.
 2. Then the rest:
    - The component's code, if it exists: its props, its states, what it loads, what can fail.
    - The use cases of the feature, in the project's notes.
@@ -20,6 +20,7 @@ A design starts from the validated wireframe on the project's conception board (
 
 ## 2. Write the list, in the chat
 
+- Under the title, the line `Wireframe: W12.` with every widget of step 1 (`Wireframe: none.` when there is no wireframe). It is part of the list the user confirms.
 - Sections in the order the person meets them (a new task before a late one).
 - Each variation: a short code, the code of its wireframe state (W12.1), what is on screen, the one next action. A variation the wireframe doesn't have says `(new)`.
 - One prefix per component, two digits: B01, B02… A code is never reused for another variation.
@@ -49,6 +50,8 @@ Only after the user confirms the list. Before that, the list stays in the chat.
 ```markdown
 # Task card
 
+Wireframe: W12.
+
 Confirmed 2026-12-25.
 
 ## A new task
@@ -63,6 +66,7 @@ Confirmed 2026-12-25.
 - W12.4 A shared task: sharing is not built yet.
 ```
 
+- `Wireframe: W12, W13.` under the title: the widgets that make up the component, or `Wireframe: none.`
 - A variation is one line: `- **CODE** (W12.1) what is on screen. Next: the one action.` `(new)` when the wireframe has no such state. A line without the wireframe code (the first format) still reads, but the board check can't count it.
 - `## ` sections in the order the person meets them. `## Left out` holds lines without a variation code; a wireframe state left out is named there by its code (W12.4).
 - A change to a confirmed list is confirmed again, then written.
@@ -73,7 +77,7 @@ Confirmed 2026-12-25.
 python3 scripts/variations.py design/task-card.variations.md --board board.excalidraw --design design/app.figcraft --under "Task card" --stories 'src/**/*.stories.tsx'
 ```
 
-- `--board`: every state of the widgets the list refers to that the list doesn't name and `## Left out` doesn't name either; and every wireframe code of the list that isn't on the board. It reads the board's titles only (widgets in blue `#1971c2`, states in orange `#f08c00`, as the board tools draw them); a copy of the board is enough.
+- `--board`: every state of the widgets the `Wireframe:` line declares (or a line refers to) that the list doesn't name and `## Left out` doesn't name either; and every wireframe code of the list that isn't on the board. It reads the board's titles only (widgets in blue `#1971c2`, states in orange `#f08c00`, as the board tools draw them); a copy of the board is enough. A list without the `Wireframe:` line fails.
 - Reads the saved design file (a zip), never the open window: ask the user to save first.
 - The design side: a layer named exactly the code. The stories side: `data-testid="B01"`, `data-code`, `code: 'B01'`, or a story named `B03 …` (`B07 to B09: …` counts the three). The same rule as `story_compare.py`, so its comparison finds them too.
 - Reports, per code, list / design / stories, then what is missing on each side, and codes found that are not in the list. Exit 1 when something is missing.

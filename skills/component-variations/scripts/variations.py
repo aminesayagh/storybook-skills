@@ -9,7 +9,8 @@ LIST is the component's file, design/<component>.variations.md (format in SKILL.
 under a "## " section; (W12.1) is its state on the wireframe, (new) when the wireframe has none.
 A line without it (the first format) still reads. Prints, per code, whether it is in the list, in the design and in the stories,
 then names what is missing on either side.
-With --board (the conception board, an Excalidraw file): every state of the widgets the list refers to
+With --board (the conception board, an Excalidraw file): every state of the widgets the list declares
+(the line 'Wireframe: W02, W06.' under the title, or 'Wireframe: none.'; missing, exit 1) or refers to,
 that the list doesn't name, unless "## Left out" names it, and every wireframe code of the list not on the board.
 Exit 1 when something is missing or the list is malformed.
 
@@ -58,6 +59,12 @@ def parse(text):
     if not out and not errors:
         errors.append("no variation found: a line is '- **B01** What is on screen. Next: one action.'")
     return out, errors
+
+
+def declared(text):
+    """The widgets of the line 'Wireframe: W02, W06.' under the title (an empty set for 'Wireframe: none.'), or None."""
+    m = re.search(r"^Wireframe:\s*(.*)$", text, re.M)
+    return None if m is None else set(re.findall(r"\bW\d+\b", m[1]))
 
 
 def left_out(text):
@@ -185,15 +192,20 @@ def compare(list_path, design=None, stories=None, code=None, say=print, under=No
         named = {r[4] for r in rows if r[4] and r[4] != "new"}
         out = left_out(text)
         known = set(on) | {c for _, st in on.values() for c in st}
-        widgets = sorted({c.split(".")[0] for c in named | out if c.split(".")[0] in on}, key=wire_order)
-        say(f"Board: {len(widgets)} widget(s) referred to, {sum(len(on[w][1]) for w in widgets)} state(s)")
+        decl = declared(text)
+        if decl is None:
+            say("! list: no Wireframe: line (under the title: 'Wireframe: W02, W06.' or 'Wireframe: none.')")
+            errors.append("no Wireframe: line")
+        decl = decl or set()
+        widgets = sorted(({c.split(".")[0] for c in named | out} | decl) & set(on), key=wire_order)
+        say(f"Board: {len(widgets)} widget(s) declared or referred to, {sum(len(on[w][1]) for w in widgets)} state(s)")
         for w in widgets:
             title, st = on[w]
             for c in sorted(st, key=wire_order):
                 where = "listed" if c in named else "left out" if c in out else "MISSING"
                 say(f"  {c} · {st[c]}: {where}")
         gone = [c for w in widgets for c in sorted(on[w][1], key=wire_order) if c not in named and c not in out]
-        unknown = sorted((named | out) - known, key=wire_order)
+        unknown = sorted((named | out | decl) - known, key=wire_order)
         if gone:
             say(f"On the wireframe, not in the list nor left out: {', '.join(gone)}")
         if unknown:
@@ -284,7 +296,7 @@ def check():
                             t("W13.1 · Empty", "#f08c00"), t("W12.9 · in a note", "#1e1e1e")]}, open(brd, "w"))
     assert board_states(brd) == {"W12": ("Task card", {"W12.1": "No date", "W12.2": "Due tomorrow", "W12.3": "Late"}),
                                  "W13": ("Task list", {"W13.1": "Empty"})}, board_states(brd)
-    wl = ("## A new task\n- **B01** (W12.1) A title, no date. Next: set a date.\n"
+    wl = ("# Task card\n\nWireframe: W12.\n\n## A new task\n- **B01** (W12.1) A title, no date. Next: set a date.\n"
           "- **B02** (W12.2) Due tomorrow. Next: tick it.\n- **B03** (new) Shared. Next: open it.\n- **B04** Old line. Next: go.\n")
     rows, errors = parse(wl)
     assert errors == [] and [r[4] for r in rows] == ["W12.1", "W12.2", "new", None] and rows[0][2] == "A title, no date.", (rows, errors)
@@ -296,6 +308,14 @@ def check():
     open(wf, "w").write(wl)
     lines = []
     assert compare(wf, board=brd, say=lines.append) == 1, lines  # W12.3 neither listed nor left out
+    open(wf, "w").write(wl.replace("Wireframe: W12.", "Wireframe: W12, W13.") + "\n## Left out\n- W12.3 Late.\n")
+    lines = []
+    assert compare(wf, board=brd, say=lines.append) == 1, lines  # W13 declared, none of its states named
+    assert "On the wireframe, not in the list nor left out: W13.1" in lines, lines
+    open(wf, "w").write(wl.replace("Wireframe: W12.\n", "") + "\n## Left out\n- W12.3 Late.\n")
+    lines = []
+    assert compare(wf, board=brd, say=lines.append) == 1 and any("no Wireframe: line" in x for x in lines), lines
+    assert compare(wf, say=lines.append) == 0, lines  # without --board the line isn't needed
     open(wf, "w").write(wl + "- **B05** (W12.7) A state that isn't drawn. Next: go.\n")
     lines = []
     assert compare(wf, board=brd, say=lines.append) == 1, lines
