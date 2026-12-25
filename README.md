@@ -6,7 +6,9 @@ Examples in this repository are invented.
 
 ## Skills
 
-None yet: see the issues.
+| Skill | What it does |
+| -- | -- |
+| [component-variations](skills/component-variations/SKILL.md) | Lists a component's variations in text and asks four questions of each, before anything is drawn; writes the confirmed list to `Variations/<Component>.md` in the project's notes vault; `variations.py` compares it with the design and the stories. |
 
 ## Install
 
