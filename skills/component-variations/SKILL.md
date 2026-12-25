@@ -1,0 +1,79 @@
+---
+name: component-variations
+description: List a component's variations (its states) in text, ask four questions of each, and write the confirmed list to design/<component>.variations.md — before anything is drawn. Also compares that list with the design and the Storybook stories, and names what is missing on either side. Use when the user asks to list, review or confirm the variations, states or cases of a component before drawing it, or to check that the design and the stories hold every variation of the list. Not for drawing (figcraft) or for writing the Storybook page.
+---
+
+# Component variations
+
+Nothing is drawn before the user confirms the list. Most corrections came after the drawing; a good list catches them before (2026-12-25).
+
+## 1. Read
+
+- The component's code, if it exists: its props, its states, what it loads, what can fail.
+- The use cases of the feature, in the project's notes.
+- The existing design and stories, if any.
+- Don't add a state that nothing above asks for. Say where each variation comes from when it is not obvious.
+
+## 2. Write the list, in the chat
+
+- Sections in the order the person meets them (a new task before a late one).
+- Each variation: a short code, what is on screen, the one next action.
+- One prefix per component, two digits: B01, B02… A code is never reused for another variation.
+
+## 3. Ask four questions of each variation
+
+From the user's corrections (2026-12-25):
+
+1. **Is there one thing to do or to fix?** ("one information to fix at a time")
+2. **Does every button and field work in this state?** If not, should it be there?
+3. **Do we show something we can't know?** For example the state of an outside system the app has no access to.
+4. **Would the reader understand each word?** No technical codes, no vague labels such as "Settings".
+
+Show only the variations where a question raises something: the code, the question's number, one line.
+
+## 4. End the answer
+
+1. **Left out:** what was not listed, and why (not built yet, can't be known, same as another).
+2. **One question**, the most important. The next one comes after the answer. One question at a time.
+
+## 5. On confirmation, write the file
+
+Only after the user confirms the list. Before that, the list stays in the chat.
+
+`design/<component>.variations.md`, beside the design file. The Storybook skill reads the same file. Format:
+
+```markdown
+# Task card
+
+Confirmed 2026-12-25.
+
+## A new task
+- **B01** A task with a title and no date. Next: set a date.
+- **B02** A task due tomorrow. Next: tick it when done.
+
+## Late
+- **B03** The date has passed; the date is red. Next: move the date.
+
+## Left out
+- A shared task: sharing is not built yet.
+```
+
+- A variation is one line: `- **CODE** what is on screen. Next: the one action.`
+- `## ` sections in the order the person meets them. `## Left out` holds lines without a code.
+- A change to a confirmed list is confirmed again, then written.
+
+## 6. Compare with the design and the stories
+
+```sh
+python3 scripts/variations.py design/task-card.variations.md --design design/app.figcraft --under "Task card" --stories 'src/**/*.stories.tsx'
+```
+
+- Reads the saved design file (a zip), never the open window: ask the user to save first.
+- The design side: a layer named exactly the code. The stories side: `data-testid="B01"`, `data-code`, `code: 'B01'`, or a story named `B03 …` (`B07 to B09: …` counts the three). The same rule as `story_compare.py`, so its comparison finds them too.
+- Reports, per code, list / design / stories, then what is missing on each side, and codes found that are not in the list. Exit 1 when something is missing.
+- `--under NAME` counts only the design codes inside that layer (the component's board), as in `story_compare.py`. When several layers have that name, give the board's id.
+- A code built at run time in a story (`` `B${n}` ``) can't be found by text: write the codes as text, or the script reports them missing.
+- `--code` when the default (the list's letters, two digits or more) catches other components.
+- `variations.py --check` runs its self-check on invented data.
+
+Report the missing codes in words: which variation, missing where.
