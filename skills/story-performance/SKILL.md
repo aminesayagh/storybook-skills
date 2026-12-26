@@ -21,6 +21,8 @@ A component that lists or grows (a list, a feed, a chat, a table, comments) is j
 
 ## 2. Measure
 
+Run the script in the background (the Bash tool's `run_in_background`), never in the foreground: a build and a run take from several seconds to a few minutes, and the session must stay free for the user and for other work meanwhile (validated by the user, 2026-12-26). Don't poll it: its result arrives on its own when it ends. Then read it and report.
+
 `node scripts/perf.mjs --project <app folder> --changed`, or `--story <id>` for each story. Playwright and Storybook come from the app's own `node_modules`: nothing to install.
 
 - The script builds Storybook for production into a temporary folder and serves it. It stops the server and deletes the folder at the end.

@@ -18,22 +18,23 @@
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join, extname, resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const GOOD = 100, FIX = 200, LATE = 50, SLOW = 4; // ms, judged on the slowed run
 
 const args = process.argv.slice(2);
-const opt = (k) => { const i = args.indexOf(k); return i < 0 ? undefined : args[i + 1]; };
+export const opt = (k) => { const i = args.indexOf(k); return i < 0 ? undefined : args[i + 1]; };
 const all = (k) => args.flatMap((a, i) => (a === k ? [args[i + 1]] : []));
-const project = resolve(opt('--project') ?? '.');
+export const project = resolve(opt('--project') ?? '.');
 
-function playwright() {
+export function playwright() {
   try { return createRequire(join(project, 'package.json'))('playwright'); } catch { return null; }
 }
 
-function serve(dir) {
+export function serve(dir) {
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
   const server = createServer((q, r) => {
     let f = join(dir, decodeURIComponent(new URL(q.url, 'http://x').pathname));
@@ -77,7 +78,7 @@ async function autoActions(p) {
 const CLICKABLE = ['button', 'link', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'option', 'tab', 'checkbox', 'radio', 'switch'];
 const WAIT = 5000; // an action that can't start within 5 s is reported, and the others still run
 
-async function run(p, a) {
+export async function run(p, a) {
   const root = p.locator('#storybook-root');
   if (a.type === 'type') {
     const field = (a.into ? p.getByLabel(a.into) : root.locator('textarea, input:not([type]), input[type=text], input[type=search], [contenteditable=true]')).last();
@@ -176,8 +177,20 @@ export function report({ rows }) {
 async function main() {
   const pw = playwright();
   if (!pw) { console.error(`No Playwright in ${project}/node_modules: install it in the project, or pass --project.`); process.exit(1); }
+  const actions = opt('--actions') ? JSON.parse(readFileSync(opt('--actions'), 'utf8')) : {};
+  const res = await withStories((base, ids) => measure(pw, base, ids, actions));
+  console.log(report(res));
+  process.exitCode = res.failed ? 1 : res.worst === 'fix' ? 2 : 0;
+}
+
+// Builds Storybook for production (or takes --static), serves it, and calls fn(base URL, story ids)
+// with the stories of --story and --changed. The server is stopped and the build deleted at the end.
+export async function withStories(fn) {
   const tmp = opt('--static') ? null : mkdtempSync(join(tmpdir(), 'story-perf-'));
   let server;
+  // Stopped (Ctrl+C, a timeout): still stop the server and delete the build, without a stack trace.
+  const stop = () => { server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); console.log('Stopped: only the results above were done.'); process.exit(130); };
+  process.once('SIGTERM', stop); process.once('SIGINT', stop);
   try {
     const dir = opt('--static') ? resolve(opt('--static')) : tmp;
     if (tmp) execFileSync('npx', ['storybook', 'build', '-o', tmp, '--quiet', '--disable-telemetry'], { cwd: project, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -186,12 +199,9 @@ async function main() {
     const unknown = ids.filter((i) => !entries.some((e) => e.id === i));
     if (unknown.length) throw new Error(`no such story: ${unknown.join(', ')}`);
     if (!ids.length) throw new Error('no story given: pass --story ID or --changed');
-    const actions = opt('--actions') ? JSON.parse(readFileSync(opt('--actions'), 'utf8')) : {};
     server = await serve(dir);
-    const res = await measure(pw, `http://127.0.0.1:${server.address().port}`, ids, actions);
-    console.log(report(res));
-    process.exitCode = res.failed ? 1 : res.worst === 'fix' ? 2 : 0;
-  } finally { server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); }
+    return await fn(`http://127.0.0.1:${server.address().port}`, ids);
+  } finally { process.off('SIGTERM', stop); process.off('SIGINT', stop); server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); }
 }
 
 // Self-check: an invented page shaped like a Storybook build, with a fast list and a slow field.
@@ -238,4 +248,5 @@ async function check() {
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
-if (args.includes('--check')) await check(); else await main();
+// Run only when called itself, not when another script imports it.
+if (realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) { if (args.includes('--check')) await check(); else await main(); }
