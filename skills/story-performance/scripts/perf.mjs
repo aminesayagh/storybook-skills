@@ -188,6 +188,9 @@ async function main() {
 export async function withStories(fn) {
   const tmp = opt('--static') ? null : mkdtempSync(join(tmpdir(), 'story-perf-'));
   let server;
+  // Stopped (Ctrl+C, a timeout): still stop the server and delete the build, without a stack trace.
+  const stop = () => { server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); console.log('Stopped: only the results above were done.'); process.exit(130); };
+  process.once('SIGTERM', stop); process.once('SIGINT', stop);
   try {
     const dir = opt('--static') ? resolve(opt('--static')) : tmp;
     if (tmp) execFileSync('npx', ['storybook', 'build', '-o', tmp, '--quiet', '--disable-telemetry'], { cwd: project, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -198,7 +201,7 @@ export async function withStories(fn) {
     if (!ids.length) throw new Error('no story given: pass --story ID or --changed');
     server = await serve(dir);
     return await fn(`http://127.0.0.1:${server.address().port}`, ids);
-  } finally { server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); }
+  } finally { process.off('SIGTERM', stop); process.off('SIGINT', stop); server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); }
 }
 
 // Self-check: an invented page shaped like a Storybook build, with a fast list and a slow field.

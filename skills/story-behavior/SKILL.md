@@ -18,20 +18,20 @@ Whether a click gives the right result stays in each story's own test (its play 
 
 `node scripts/behavior.mjs --project <app folder> --changed --exceptions "<vault>/Projects/<YY-MM Name>/Design rules.md"`, or `--story <id>` for each story. It builds Storybook for production in a temporary folder, as `story-performance` does, and deletes it at the end. Clicks to watch go in the same `--actions` file as for `perf.mjs`; here only their animation is checked.
 
-For each element a person points at (button, link, menu item, option, tab, checkbox, radio, switch, and any row or card with a pointer cursor), one at a time:
+For one copy of each kind of element a person points at (button, link, menu item, option, tab, checkbox, radio, switch, and any row or card with a pointer cursor; same tag, role and classes is one kind), one at a time on each of 4 pages side by side (smoothness alone runs on one page):
 
 | Check | Fails when |
 | -- | -- |
 | change | nothing visible changes on hover (a disabled element must not change) |
-| shift | hovering it moves other parts of the component |
+| shift | hovering it moves other parts of the component: a place or a height changes (a text cut with an ellipsis may get narrower) |
 | leave | it doesn't go back to how it was when the mouse leaves |
-| name, tooltip | an icon-only button has no name, or shows no tooltip (`role="tooltip"`) within 1 s |
-| focus | what shows on hover doesn't show on keyboard focus, or can't be reached with the keyboard |
+| name, tooltip | an icon-only button (an svg, or a picture of 24 px or less) has no name, or shows no tooltip (`role="tooltip"`) within 1 s |
+| focus | what shows on hover doesn't show when the element, or something focusable inside it, has the keyboard focus |
 | end | an animation still runs 1 s after a hover or a click (endless ones, such as spinners, are listed, not failed) |
 | smooth | a frame takes over 34 ms while it changes |
-| motion | with reduced motion on, something moves or changes size (a fade is fine) |
+| motion | with reduced motion on, something moves or changes size, tooltips included; the moving part is named (a fade is fine) |
 
-Limits validated by the user on 2026-12-26.
+Limits validated by the user on 2026-12-26. Between two elements the script waits until animations are over and no tooltip is left, so that a late tooltip is not blamed on the next element. When a box, the button inside it and its icon fail for the same reason, only the box is reported. Failures are printed as each story ends; a run that is stopped keeps them and still deletes its build.
 
 ## Exceptions
 
@@ -55,4 +55,4 @@ Give the script's result as it is: failures first, in plain words, then one line
 
 ## Check
 
-`node scripts/behavior.mjs --check --project <a folder with Playwright>` runs on an invented garden component: one story where everything is right, and one with exactly one fault for each check, plus one excused by an exceptions table.
+`node scripts/behavior.mjs --check --project <a folder with Playwright>` runs on an invented garden component: one story where everything is right, and one with exactly one fault for each check (one of them repeated 3 times, reported once), plus one excused by an exceptions table. The right story holds the cases that must not fail: a tooltip closing late, a clickable box whose inner button shows the same on focus, a text with an ellipsis getting narrower, a photo in a button.

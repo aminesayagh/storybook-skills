@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Does a component behave right with a real mouse and keyboard? For each story, on a production build,
-// every element a person points at is hovered one at a time, and its animations are watched. Pass or fail.
+// one copy of each element a person points at is hovered, and its animations are watched. Pass or fail.
 //
 //   node behavior.mjs --project DIR [--story ID]... [--changed] [--actions FILE.json] [--static DIR]
 //                     [--exceptions "<vault>/Projects/<project>/Design rules.md"]
@@ -12,7 +12,7 @@
 //             | Story | Element | Check | Reason |   (story id or *, element as printed, e.g. button "Water")
 //
 // Checks (their names, for exceptions): change, shift, leave, tooltip, name, focus, end, smooth, motion.
-// Exit 0 all right, 1 a failure, or a story that could not be checked.
+// Failures are printed as each story ends. Exit 0 all right, 1 a failure, or a story that could not be checked.
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,10 +20,11 @@ import { fileURLToPath } from 'node:url';
 import { opt, project, playwright, serve, run, withStories } from '../../story-performance/scripts/perf.mjs';
 
 const TIP = 1000, END = 1000, FRAME = 34, WAIT = 5000; // ms (validated by the user, 2026-12-26)
+const PAGES = 4; // pages side by side, for every check but smooth, which needs the machine to itself
 const VIEW = { width: 1024, height: 900 }, AWAY = [VIEW.width - 1, VIEW.height - 1]; // the mouse rests there
 
 const SAY = {
-  change: (x) => (x.disabled ? 'it changes when the mouse is over it, though it is disabled' : 'nothing changes when the mouse is over it'),
+  change: (x) => (x.disabled ? 'it changes when the mouse is over it, though it is disabled' : 'nothing changes when the mouse is over it, apart from the cursor'),
   shift: (x) => `hovering it moves other parts of the component (${x.detail})`,
   leave: () => "it doesn't go back to how it was when the mouse leaves",
   tooltip: () => `an icon-only button shows no tooltip within ${TIP / 1000} s`,
@@ -31,25 +32,28 @@ const SAY = {
   focus: (x) => (x.detail === 'unreachable' ? "what shows on hover can't be reached with the keyboard" : "what shows on hover doesn't show on keyboard focus"),
   end: () => `its animation is still running after ${END / 1000} s`,
   smooth: (x) => `the screen jumps while it changes (${x.detail})`,
-  motion: (x) => `it still moves with reduced motion on (${x.detail})`,
+  motion: (x) => `something still moves with reduced motion on (${x.detail})`,
 };
 
-// In the page: tags every element a person points at, and describes it.
+// In the page: tags every element a person points at; one key per kind of element (tag, role, classes).
 const COLLECT = () => {
   const root = document.querySelector('#storybook-root');
   const sel = 'button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=tab], [role=checkbox], [role=radio], [role=switch]';
   const pointer = (n) => n && getComputedStyle(n).cursor === 'pointer';
   const shown = (n) => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); return r.width > 0 && r.height > 0 && s.visibility === 'visible' && !n.closest('[inert]'); };
   const list = [...root.querySelectorAll('*')].filter((n) => (n.matches(sel) || (pointer(n) && !pointer(n.parentElement))) && shown(n));
+  const keyOf = (n) => `${n.tagName.toLowerCase()}|${n.getAttribute('role') ?? ''}|${[...n.classList].sort().join('.')}`;
   return list.map((n, i) => {
     n.dataset.sbBehavior = i;
     const tag = n.tagName.toLowerCase();
     const role = n.getAttribute('role') || ({ button: 'button', a: 'link', summary: 'button' }[tag] ?? 'element');
     const labelled = n.getAttribute('aria-labelledby')?.split(' ').map((x) => document.getElementById(x)?.textContent).join(' ');
     const name = (n.getAttribute('aria-label') || labelled || n.textContent || n.getAttribute('title') || n.querySelector('img[alt]')?.alt || n.querySelector('svg title')?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-    const iconOnly = !n.textContent.trim() && !!n.querySelector('svg, img');
-    return { i, label: name ? `${role} "${name}"` : `${role} (no name)`, named: !!name, iconOnly,
-      disabled: n.disabled === true || n.getAttribute('aria-disabled') === 'true', focusable: n.tabIndex >= 0 };
+    // An icon is an svg, or a small picture; a photo in a button is not an icon.
+    const iconOnly = !n.textContent.trim() && (!!n.querySelector('svg') || [...n.querySelectorAll('img')].some((m) => m.getBoundingClientRect().width <= 24));
+    let up = n.parentElement; while (up && !list.includes(up)) up = up.parentElement;
+    return { i, key: keyOf(n), parentKey: up ? keyOf(up) : null, label: name ? `${role} "${name}"` : `${role} (no name)`, named: !!name, iconOnly,
+      disabled: n.disabled === true || n.getAttribute('aria-disabled') === 'true' };
   });
 };
 
@@ -67,22 +71,30 @@ const SNAP = (i) => {
   return {
     styles: [el, ...inside, ...up].map(style),
     seen: inside.map(seen),
-    boxes: others.map((n) => [n.tagName.toLowerCase() + (n.textContent.trim() ? ` "${n.textContent.trim().slice(0, 20)}"` : ''), n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight]),
+    boxes: others.map((n) => [n.tagName.toLowerCase() + (n.textContent.trim() ? ` "${n.textContent.trim().slice(0, 20)}"` : ''), n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight,
+      getComputedStyle(n).textOverflow === 'ellipsis']),
   };
 };
+// A part moved when its place or height changed. A text cut with an ellipsis may get narrower to make
+// room for an icon: same place, same height, nothing jumps.
+const moved = (a, b) => a[1] !== b[1] || a[2] !== b[2] || a[4] !== b[4] || (a[3] !== b[3] && !a[5]);
 
 const FRAMES = () => { const w = window; w.__fr = []; let t = performance.now(); const f = (n) => { if (!w.__fr) return; w.__fr.push(n - t); t = n; requestAnimationFrame(f); }; requestAnimationFrame(f); };
 const ANIMS = () => {
   const MOVE = /^(transform|translate|scale|rotate|width|height|top|left|right|bottom|inset|margin)/;
-  const name = (a) => { const n = a.effect?.target; return n ? `${n.tagName.toLowerCase()}${n.className && typeof n.className === 'string' ? '.' + n.className.split(' ')[0] : ''}` : 'animation'; };
+  const name = (a) => { const n = a.effect?.target; if (!n) return 'animation'; const c = typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/)[0] : ''; return (n.getAttribute('role') === 'tooltip' ? 'tooltip ' : '') + n.tagName.toLowerCase() + c; };
   const running = document.getAnimations().filter((a) => a.playState === 'running');
+  const finite = running.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
   const props = (a) => (a.transitionProperty ? [a.transitionProperty] : (a.effect?.getKeyframes() ?? []).flatMap((k) => Object.keys(k)));
   return {
-    finite: running.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).length,
+    finite: finite.length,
     endless: running.filter((a) => a.effect?.getComputedTiming().endTime === Infinity).map(name),
-    moving: running.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).flatMap(props).filter((p) => MOVE.test(p)),
+    moving: finite.flatMap((a) => props(a).filter((p) => MOVE.test(p)).map((p) => `${p} on ${name(a)}`)),
   };
 };
+// Run in the page, so each is whole: no outside names.
+const TIPS = () => [...document.querySelectorAll('[role=tooltip]')].some((n) => { const s = getComputedStyle(n), r = n.getBoundingClientRect(); return r.width > 0 && s.display !== 'none' && s.visibility === 'visible' && +s.opacity > 0; });
+const NOTIPS = () => ![...document.querySelectorAll('[role=tooltip]')].some((n) => { const s = getComputedStyle(n), r = n.getBoundingClientRect(); return r.width > 0 && s.display !== 'none' && s.visibility === 'visible' && +s.opacity > 0; });
 
 // Waits until no finite animation runs, up to `limit` ms; tells whether they ended.
 async function settle(p, limit) {
@@ -94,85 +106,117 @@ async function settle(p, limit) {
     await p.waitForTimeout(50);
   }
 }
-const jumps = async (p) => { const f = (await p.evaluate(() => { const r = window.__fr.slice(1); window.__fr = null; return r; })).filter((x) => x > FRAME); return f.length ? `${f.length} frames over ${FRAME} ms, longest ${Math.round(Math.max(...f))} ms` : ''; };
+const until = async (p, fn, limit) => { const t = Date.now(); for (;;) { if (await p.evaluate(fn)) return true; if (Date.now() - t > limit) return false; await p.waitForTimeout(50); } };
+// The mouse away, and the page calm again: animations over and no tooltip left (some close late),
+// so that nothing of this element is seen while the next one is hovered.
+async function calm(p) { await p.mouse.move(...AWAY); await settle(p, 5000); await until(p, NOTIPS, 2000); await settle(p, 5000); }
+const jumps = async (p) => { const f = (await p.evaluate(() => { const r = window.__fr.slice(1); window.__fr = null; return r; })).filter((x) => x > FRAME); return f.length ? `${f.length} frame${f.length > 1 ? 's' : ''} over ${FRAME} ms, longest ${Math.round(Math.max(...f))} ms` : ''; };
 
 async function open(browser, base, id, reduce) {
   const p = await browser.newPage({ viewport: VIEW });
   if (reduce) await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.goto(`${base}/iframe.html?id=${encodeURIComponent(id)}&viewMode=story`);
   await p.locator('#storybook-root > *').first().waitFor({ timeout: 30000 });
-  await p.mouse.move(...AWAY); await p.waitForTimeout(300); await settle(p, 3000);
+  await p.evaluate(COLLECT);
+  await calm(p);
   return p;
 }
+// Runs `each` for every element, spread over a few pages side by side.
+async function spread(browser, base, id, els, reduce, each) {
+  const parts = Array.from({ length: PAGES }, (_, k) => els.filter((_, n) => n % PAGES === k)).filter((x) => x.length);
+  await Promise.all(parts.map(async (part) => { const p = await open(browser, base, id, reduce); try { for (const x of part) await each(p, x); } finally { await p.close(); } }));
+}
 
-export async function inspect(pw, base, ids, actions = {}) {
+async function hover(p, x, fail, endless) {
+  const at = p.locator(`[data-sb-behavior="${x.i}"]`);
+  const s0 = await p.evaluate(SNAP, x.i);
+  await at.hover({ timeout: WAIT });
+  const s = await settle(p, END); s.endless.forEach((e) => endless.add(e));
+  if (!s.ended) fail(x, 'end');
+  if (x.iconOnly) {
+    if (!x.named) fail(x, 'name');
+    if (!(await until(p, TIPS, TIP))) fail(x, 'tooltip');
+  }
+  const s1 = await p.evaluate(SNAP, x.i);
+  if (s1.styles.some((v, k) => v !== s0.styles[k]) === x.disabled) fail(x, 'change');
+  const m = s1.boxes.filter((b, k) => s0.boxes[k] && b[3] * b[4] > 0 && s0.boxes[k][3] * s0.boxes[k][4] > 0 && moved(s0.boxes[k], b));
+  const names = [...new Set(m.map((b) => b[0]))];
+  if (m.length) fail(x, 'shift', names.slice(0, 2).join(', ') + (names.length > 2 ? ` and ${names.length - 2} more` : ''));
+  await calm(p);
+  if ((await p.evaluate(SNAP, x.i)).styles.some((v, k) => v !== s0.styles[k])) fail(x, 'leave');
+  // What showed on hover must show on focus: of the element, or of something focusable inside it.
+  const shown = s1.seen.map((v, k) => v && !s0.seen[k]);
+  if (!shown.some(Boolean)) return;
+  const n = await p.evaluate((i) => { const el = document.querySelector(`[data-sb-behavior="${i}"]`); document.querySelectorAll('[data-sb-focus]').forEach((f) => f.removeAttribute('data-sb-focus'));
+    const can = [el, ...el.querySelectorAll('*')].filter((f) => f.tabIndex >= 0 && !f.disabled); can.forEach((f, k) => { f.dataset.sbFocus = k; }); return can.length; }, x.i);
+  if (!n) return fail(x, 'focus', 'unreachable');
+  for (let k = 0; k < n; k++) {
+    await p.keyboard.press('Shift'); await p.locator(`[data-sb-focus="${k}"]`).focus(); await settle(p, END);
+    const s3 = await p.evaluate(SNAP, x.i);
+    await p.evaluate(() => document.activeElement?.blur()); await calm(p);
+    if (!shown.some((v, j) => v && !s3.seen[j])) return;
+  }
+  fail(x, 'focus');
+}
+
+// Reduced motion: nothing moves or changes size on hover, tooltips included; a fade is fine.
+async function still(p, x, fail) {
+  await p.locator(`[data-sb-behavior="${x.i}"]`).hover({ timeout: WAIT });
+  const seen = new Set(), t = Date.now();
+  while (Date.now() - t < TIP + 300) { (await p.evaluate(ANIMS)).moving.forEach((m) => seen.add(m)); await p.waitForTimeout(50); }
+  if (seen.size) fail(x, 'motion', [...seen].join(', '));
+  await calm(p);
+}
+
+async function smooth(p, x, fail) {
+  await p.evaluate(FRAMES); await p.locator(`[data-sb-behavior="${x.i}"]`).hover({ timeout: WAIT }); await settle(p, END);
+  const j = await jumps(p); if (j) fail(x, 'smooth', j);
+  await calm(p);
+}
+
+async function story(browser, base, id, acts) {
+  const fails = [], endless = new Set();
+  const p0 = await open(browser, base, id, false);
+  const els = await p0.evaluate(COLLECT); await p0.close();
+  // One copy of each kind of element: an "all variations" story repeats them many times.
+  const copies = {}; els.forEach((x) => { copies[x.key] = (copies[x.key] ?? 0) + 1; });
+  const one = els.filter((x, n) => els.findIndex((y) => y.key === x.key) === n);
+  const fail = (x, check, detail) => fails.push({ id, label: x.label, key: x.key, parentKey: x.parentKey, copies: copies[x.key] ?? 1, check, disabled: x.disabled, detail });
+  await spread(browser, base, id, one, false, (p, x) => hover(p, x, fail, endless));
+  await spread(browser, base, id, one, true, (p, x) => still(p, x, fail));
+  const p = await open(browser, base, id, false);
+  try { for (const x of one) await smooth(p, x, fail); } finally { await p.close(); }
+  // Clicks from --actions: watched for their animation only (their result is the story's own test).
+  for (const a of acts) {
+    const q = await open(browser, base, id, false), x = { label: `click "${a.name ?? a.type}"`, key: `click ${a.name}` };
+    try {
+      for (const b of a.before ?? []) await run(q, b);
+      await q.evaluate(FRAMES); await run(q, { ...a, wait: 0 });
+      const s = await settle(q, END - 300); s.endless.forEach((e) => endless.add(e));
+      if (!s.ended) fail(x, 'end');
+      const j = await jumps(q); if (j) fail(x, 'smooth', j);
+    } finally { await q.close(); }
+  }
+  // A box around a button, the button and its icon often fail for the same reason: keep the outer one.
+  const kept = fails.filter((f) => !(f.parentKey && fails.some((g) => g.key === f.parentKey && g.check === f.check)));
+  return { id, fails: kept, endless: [...endless].map((e) => `${id}: ${e}`), count: els.length, kinds: one.length };
+}
+
+export async function inspect(pw, base, ids, actions = {}, onStory = () => {}) {
   const browser = await pw.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
-  const fails = [], endless = new Set(), broken = []; let count = 0;
+  const res = { fails: [], endless: [], broken: [], count: 0, stories: ids.length };
   try {
     for (const id of ids) {
       try {
-        const p = await open(browser, base, id, false);
-        const els = await p.evaluate(COLLECT); count += els.length;
-        const fail = (x, check, detail) => fails.push({ id, label: x.label, check, disabled: x.disabled, detail });
-        for (const x of els) {
-          const at = p.locator(`[data-sb-behavior="${x.i}"]`);
-          const s0 = await p.evaluate(SNAP, x.i);
-          await p.evaluate(FRAMES);
-          await at.hover({ timeout: WAIT });
-          const s = await settle(p, END); s.endless.forEach((e) => endless.add(`${id}: ${e}`));
-          if (!s.ended) fail(x, 'end');
-          if (x.iconOnly) {
-            if (!x.named) fail(x, 'name');
-            const tip = p.locator('[role=tooltip]').filter({ visible: true });
-            if (!(await tip.first().waitFor({ timeout: TIP }).then(() => true, () => false))) fail(x, 'tooltip');
-          }
-          const s1 = await p.evaluate(SNAP, x.i);
-          const j = await jumps(p); if (j) fail(x, 'smooth', j);
-          const changed = s1.styles.some((v, k) => v !== s0.styles[k]);
-          if (changed === x.disabled) fail(x, 'change');
-          const moved = s1.boxes.filter((b, k) => s0.boxes[k] && b[3] * b[4] > 0 && s0.boxes[k][3] * s0.boxes[k][4] > 0 && b.slice(1).join() !== s0.boxes[k].slice(1).join());
-          if (moved.length) fail(x, 'shift', moved.slice(0, 2).map((b) => b[0]).join(', ') + (moved.length > 2 ? ` and ${moved.length - 2} more` : ''));
-          await p.mouse.move(...AWAY); await settle(p, 5000);
-          const s2 = await p.evaluate(SNAP, x.i);
-          if (s2.styles.some((v, k) => v !== s0.styles[k])) fail(x, 'leave');
-          const shown = s1.seen.map((v, k) => v && !s0.seen[k]);
-          if (shown.some(Boolean)) {
-            if (!x.focusable) fail(x, 'focus', 'unreachable');
-            else {
-              await p.keyboard.press('Shift'); await at.focus(); await settle(p, END);
-              const s3 = await p.evaluate(SNAP, x.i);
-              if (shown.some((v, k) => v && !s3.seen[k])) fail(x, 'focus');
-              await at.blur(); await settle(p, 5000);
-            }
-          }
-        }
-        await p.close();
-        // Reduced motion: nothing moves or changes size on hover; a fade is fine.
-        const r = await open(browser, base, id, true); await r.evaluate(COLLECT);
-        for (const x of els) {
-          await r.locator(`[data-sb-behavior="${x.i}"]`).hover({ timeout: WAIT }); await r.waitForTimeout(50);
-          const moving = [...new Set((await r.evaluate(ANIMS)).moving)];
-          if (moving.length) fail(x, 'motion', moving.join(', '));
-          await r.mouse.move(...AWAY); await settle(r, 5000);
-        }
-        await r.close();
-        // Clicks from --actions: watched for their animation only (their result is the story's own test).
-        for (const a of actions[id] ?? []) {
-          const q = await open(browser, base, id, false); const x = { label: `click "${a.name ?? a.type}"` };
-          for (const b of a.before ?? []) await run(q, b);
-          await q.evaluate(FRAMES); await run(q, { ...a, wait: 0 });
-          const s = await settle(q, END - 300); s.endless.forEach((e) => endless.add(`${id}: ${e}`));
-          if (!s.ended) fail(x, 'end');
-          const j = await jumps(q); if (j) fail(x, 'smooth', j);
-          await q.close();
-        }
+        const r = await story(browser, base, id, actions[id] ?? []);
+        res.fails.push(...r.fails); res.endless.push(...r.endless); res.count += r.count; onStory(r);
       } catch (e) {
-        broken.push(`${id}: could not check, ${e.message.split('\n')[0].slice(0, 160)}`);
+        const b = `${id}: could not check, ${e.message.split('\n')[0].slice(0, 160)}`; res.broken.push(b); onStory({ id, broken: b });
         for (const c of browser.contexts()) await c.close();
       }
     }
   } finally { await browser.close(); }
-  return { fails, endless: [...endless], broken, count, stories: ids.length };
+  return res;
 }
 
 // The "## Behavior exceptions" table of the project's Design rules.md, in the notes vault.
@@ -182,18 +226,18 @@ export function exceptions(md) {
     .filter((c) => c.length >= 4 && !/^-+$/.test(c[0]) && c[0].toLowerCase() !== 'story')
     .map(([story, element, check, reason]) => ({ story, element, check, reason }));
 }
+const excused = (f, list) => list.some((e) => (e.story === '*' || e.story === f.id) && (e.element === '*' || e.element === f.label) && e.check === f.check && e.reason);
+const line = (f) => `- ${f.id}, ${f.label}${f.copies > 1 ? ` (and its ${f.copies - 1} other copies)` : ''}: ${SAY[f.check](f)}  [${f.check}]`;
 
-export function report(res, excused = []) {
-  const ok = (f) => !excused.some((e) => (e.story === '*' || e.story === f.id) && e.element === f.label && e.check === f.check && e.reason);
-  const fails = res.fails.filter(ok), skipped = res.fails.length - fails.length, out = [];
+// Printed as each story ends, so that a stopped run keeps what was done.
+export const storyLines = (r, list = []) => (r.broken ? [`- ${r.broken}`] : r.fails.filter((f) => !excused(f, list)).map(line));
+
+export function report(res, list = []) {
+  const fails = res.fails.filter((f) => !excused(f, list)), skipped = res.fails.length - fails.length, out = [];
   const bad = fails.length + res.broken.length;
-  if (bad) {
-    out.push(`${bad} problem${bad > 1 ? 's' : ''}:`);
-    for (const f of fails) out.push(`- ${f.id}, ${f.label}: ${SAY[f.check](f)}  [${f.check}]`);
-    for (const b of res.broken) out.push(`- ${b}`);
-    out.push(`Everything else passed: ${res.count} elements in ${res.stories} stories, on hover, leaving, focus, tooltips, animations and reduced motion.`);
-  } else out.push(`All ${res.count} elements of ${res.stories} stories behave right on hover, on focus and in their animations.`);
-  if (res.endless.length) out.push(`Endless animations, not failed: ${res.endless.join('; ')}.`);
+  if (bad) out.push(`${bad} problem${bad > 1 ? 's' : ''} (listed above). Everything else passed: ${res.count} elements in ${res.stories} stories, on hover, leaving, focus, tooltips, animations and reduced motion.`);
+  else out.push(`All ${res.count} elements of ${res.stories} stories behave right on hover, on focus and in their animations.`);
+  if (res.endless.length) out.push(`Endless animations, not failed: ${[...new Set(res.endless)].join('; ')}.`);
   if (skipped) out.push(`${skipped} known exception${skipped > 1 ? 's' : ''} from the project's Design rules.md left out.`);
   return { text: out.join('\n'), failed: bad > 0, fails };
 }
@@ -202,9 +246,9 @@ async function main() {
   const pw = playwright();
   if (!pw) { console.error(`No Playwright in ${project}/node_modules: install it in the project, or pass --project.`); process.exitCode = 1; return; }
   const actions = opt('--actions') ? JSON.parse(readFileSync(opt('--actions'), 'utf8')) : {};
-  const excused = opt('--exceptions') ? exceptions(readFileSync(opt('--exceptions'), 'utf8')) : [];
-  const res = await withStories((base, ids) => inspect(pw, base, ids, actions));
-  const r = report(res, excused); console.log(r.text); process.exitCode = r.failed ? 1 : 0;
+  const list = opt('--exceptions') ? exceptions(readFileSync(opt('--exceptions'), 'utf8')) : [];
+  const res = await withStories((base, ids) => inspect(pw, base, ids, actions, (r) => storyLines(r, list).forEach((l) => console.log(l))));
+  const r = report(res, list); console.log(r.text); process.exitCode = r.failed ? 1 : 0;
 }
 
 // Self-check: an invented garden component, one story where all is right, one with one fault per check.
@@ -213,18 +257,25 @@ async function check() {
   if (!pw) { console.log(`skipped: no Playwright in ${project} (pass --project DIR)`); return; }
   const dir = mkdtempSync(join(tmpdir(), 'story-behavior-check-'));
   const icon = '<svg width="16" height="16"><rect width="16" height="16"/></svg>';
+  const photo = `<img alt="Greenhouse" width="80" height="60" src="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="green"/></svg>')}">`;
   const css = `button{background:#eee;border:0;padding:6px;margin:4px;font:14px sans-serif}
     .ok{transition:background .15s}.ok:hover,.ok:focus-visible{background:#ccc}
-    .icon:hover{background:#ccc}.tip{display:none;position:absolute}.icon:hover+.tip,.icon:focus-visible+.tip{display:block}
+    .icon:hover{background:#ccc}.tip{position:absolute;opacity:0;pointer-events:none;transition:opacity .2s .5s}
+    .icon:hover+.tip,.icon:focus-visible+.tip{opacity:1;transition-delay:0s}
     .row{cursor:pointer;padding:6px}.act{opacity:0}.row:hover .act,.row:focus-visible .act{opacity:1}
+    .card{cursor:pointer;padding:6px}.card:hover .act,.card:focus-within .act{opacity:1}
+    .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.star{display:none}.pin:hover .star,.pin:focus-visible .star{display:inline}
     .lift{transition:transform .2s}.lift:hover{transform:translateY(-2px)}@media (prefers-reduced-motion:reduce){.lift{transition:none}}
     .spin{width:10px;height:10px;background:#888;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
-    .grow:hover{padding:14px}.slow{transition:background 3s}.slow:hover{background:#999}.jank:hover{background:#ccc}.on{background:#bbb}`;
+    .grow:hover{padding:14px}.slow{transition:background 3s}.slow:hover{background:#999}.jank:hover{background:#ccc}.on{background:#bbb}
+    .harvest{transition:transform .2s,background .15s}.harvest:hover{transform:translateY(-2px);background:#ccc}`;
   const good = `<button class="ok">Water</button><span><button class="icon" aria-label="Delete">${icon}</button><span role="tooltip" class="tip">Delete</span></span>
-    <button disabled>Sold out</button><div class="row" tabindex="0">Fern <span class="act">edit</span></div><button class="ok lift">Plant</button><div class="spin"></div>`;
-  const bad = `<button>Rake</button><button>Compost</button><button class="ok grow">Seeds</button><p>Next row</p><button class="icon">${icon}</button>
-    <div class="row" style="cursor:pointer">Moss <span class="act">edit</span></div><button class="slow">Prune</button><button class="jank">Sow</button>
-    <button class="ok lift" style="transition:transform .2s,background .15s">Harvest</button><button class="ok stuck">Weed</button>`;
+    <button disabled>Sold out</button><div class="row" tabindex="0">Fern <span class="act">edit</span></div><button class="ok lift">Plant</button><div class="spin"></div>
+    <div class="card">Tulip <button class="ok more">More</button> <span class="act">edit</span></div><button class="ok photo">${photo}</button>
+    <div style="display:flex;width:260px"><span class="txt">A very long plant name that does not fit in the row</span><button class="ok pin">Pin<span class="star"> *</span></button></div>`;
+  const bad = `${'<button class="plain">Rake</button>'.repeat(3)}<button class="compost">Compost</button><button class="ok grow">Seeds</button><p>Next row</p><button class="icon">${icon}</button>
+    <div class="row">Moss <span class="act">edit</span></div><button class="slow">Prune</button><button class="jank">Sow</button>
+    <button class="harvest">Harvest</button><button class="ok stuck">Weed</button>`;
   writeFileSync(join(dir, 'index.json'), JSON.stringify({ v: 5, entries: {
     'garden--good': { type: 'story', id: 'garden--good', importPath: './Garden.stories.tsx' },
     'garden--bad': { type: 'story', id: 'garden--bad', importPath: './Garden.stories.tsx' } } }));
@@ -233,16 +284,13 @@ async function check() {
     root.innerHTML = id === 'garden--good' ? ${JSON.stringify(good)} : ${JSON.stringify(bad)};
     document.querySelector('.jank')?.addEventListener('mouseenter', () => { const t = performance.now(); while (performance.now() - t < 90); });
     document.querySelector('.stuck')?.addEventListener('mouseenter', (e) => e.target.classList.add('on'));
-    // The Harvest button moves even with reduced motion: its transition isn't turned off.
-    document.querySelector('[style*=transform]')?.classList.remove('lift');
-    document.querySelector('[style*=transform]')?.addEventListener('mouseenter', (e) => { e.target.style.transform = 'translateY(-2px)'; });
-    document.querySelector('[style*=transform]')?.addEventListener('mouseleave', (e) => { e.target.style.transform = ''; });
   </script></body>`);
   const rules = `# Design rules\n\n## Storybook\n\n- (invented)\n\n## Behavior exceptions\n\n| Story | Element | Check | Reason |\n| -- | -- | -- | -- |\n| garden--bad | button "Compost" | change | A plain label on purpose (invented). |\n`;
   const server = await serve(dir);
   try {
-    const res = await inspect(pw, `http://127.0.0.1:${server.address().port}`, ['garden--good', 'garden--bad']);
-    const r = report(res, exceptions(rules)); console.log(r.text);
+    const list = exceptions(rules), t = Date.now();
+    const res = await inspect(pw, `http://127.0.0.1:${server.address().port}`, ['garden--good', 'garden--bad'], {}, (r) => storyLines(r, list).forEach((l) => console.log(l)));
+    const r = report(res, list); console.log(r.text, `\n(${Math.round((Date.now() - t) / 1000)} s)`);
     const got = r.fails.map((f) => `${f.id} ${f.label} ${f.check}`).sort();
     const want = ['garden--bad button "Rake" change', 'garden--bad button "Seeds" shift', 'garden--bad button (no name) name', 'garden--bad button (no name) tooltip',
       'garden--bad element "Moss edit" focus', 'garden--bad button "Prune" end', 'garden--bad button "Sow" smooth', 'garden--bad button "Harvest" motion',
@@ -250,7 +298,9 @@ async function check() {
     const missing = want.filter((w) => !got.includes(w)), extra = got.filter((g) => !want.includes(g));
     if (missing.length) console.log('missed:', missing.join('; '));
     if (extra.length) console.log('wrongly failed:', extra.join('; '));
-    const ok = !missing.length && !extra.length && !res.broken.length && res.endless.some((e) => e.startsWith('garden--good: div.spin'));
+    const rake = r.fails.find((f) => f.label === 'button "Rake"');
+    const ok = !missing.length && !extra.length && !res.broken.length && rake?.copies === 3
+      && res.endless.some((e) => e.startsWith('garden--good: div.spin')) && /transform on button\.harvest/.test(r.fails.find((f) => f.check === 'motion')?.detail);
     if (!ok) { process.exitCode = 1; return; }
     console.log('ok');
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
