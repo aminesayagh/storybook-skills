@@ -5,7 +5,7 @@ description: Check how a component's Storybook stories feel to use (typing, scro
 
 # Story performance
 
-The user gets the story links and the speed result together, in plain words ("typing feels immediate, even on a slow phone"), never as metric names.
+The user gets the story links and the speed result together, in plain words ("typing feels immediate, even on a slow device"), never as metric names.
 
 ## When
 
@@ -32,7 +32,8 @@ A component that lists or grows (a list, a feed, a chat, a table, comments) is j
   { "plants--a-hundred": [{ "type": "click", "name": "Water all" }, { "type": "type", "into": "Search", "text": "fern" }, { "type": "scroll" }] }
   ```
 
-- Each interaction is measured at normal speed and with the CPU slowed 4 times, which stands for a slow phone. The script records the time from input to screen (median and worst) and the frames over 50 ms.
+- For a sequence (open a menu, then click an item; answer one question, then the next), give the earlier steps in `"before"`: they are played on the same page and not measured. `{ "type": "click", "name": "Water", "before": [{ "type": "click", "name": "Open menu" }] }`. Buttons are searched on the whole page, so items of menus, popovers and dialogs placed outside the story are found.
+- Each interaction is measured at normal speed and with the CPU slowed 4 times, which stands for a slow device. The script records the time from input to screen (median and worst) and the frames over 50 ms.
 
 ## 3. Verdict
 
@@ -40,9 +41,9 @@ Judged on the slowed run (validated by the user, 2026-12-26):
 
 | Worst time | Verdict | In plain words |
 | -- | -- | -- |
-| under 100 ms | good | "feels immediate, even on a slow phone" |
-| 100 to 200 ms | look at | "lags a little on a slow phone" |
-| over 200 ms | fix | "lags clearly on a slow phone" |
+| under 100 ms | good | "feels immediate, even on a slow device" |
+| 100 to 200 ms | look at | "lags a little on a slow device" |
+| over 200 ms | fix | "lags clearly on a slow device" |
 
 Scrolling has no input event, so it is judged by its longest frame. When the verdict is fix, the script runs the interaction again with a CPU profile and prints the functions that took the most time.
 

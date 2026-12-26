@@ -9,7 +9,8 @@
 // --story     a story id (as in the URL ?path=/story/<id>); repeat for several.
 // --changed   the stories of story files changed since main, and of folders with a changed file.
 // --actions   JSON {"<story id>": [{"type": "click", "name": "Open"}, {"type": "type", "text": "…"},
-//             {"type": "scroll"}]}; without it, a text field is typed in and a scrolling area scrolled.
+//             {"type": "scroll"}]}; an action's "before": [actions] is played first
+//             on the same page and not measured; without it, a text field is typed in and a scrolling area scrolled.
 // --static    an existing production build, to skip building (never the dev server).
 // Exit 0 all good or to look at, 2 something to fix, 1 an error.
 import { createRequire } from 'node:module';
@@ -73,14 +74,15 @@ async function autoActions(p) {
 async function run(p, a) {
   const root = p.locator('#storybook-root');
   if (a.type === 'type') {
-    const field = (a.into ? root.getByLabel(a.into) : root.locator('textarea, input:not([type]), input[type=text], input[type=search], [contenteditable=true]')).last();
+    const field = (a.into ? p.getByLabel(a.into) : root.locator('textarea, input:not([type]), input[type=text], input[type=search], [contenteditable=true]')).last();
     await field.click(); await p.keyboard.type(a.text ?? 'A short line typed at a normal pace', { delay: 60 });
   } else if (a.type === 'scroll') {
     const box = await p.evaluate(() => { const n = [...document.querySelectorAll('#storybook-root *')].find((x) => /(auto|scroll)/.test(getComputedStyle(x).overflowY) && x.scrollHeight > x.clientHeight + 20); const r = n?.getBoundingClientRect(); return r && { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 200) }; });
     if (box) await p.mouse.move(box.x, box.y);
     for (let i = 0; i < 40; i++) { await p.mouse.wheel(0, i < 20 ? 400 : -400); await p.waitForTimeout(30); }
   } else if (a.type === 'click') {
-    await root.getByRole('button', { name: a.name }).first().click(); await p.waitForTimeout(a.wait ?? 500);
+    // The whole page: menus, popovers and dialogs are often placed outside the story's root.
+    await p.getByRole('button', { name: a.name }).first().click(); await p.waitForTimeout(a.wait ?? 500);
   } else throw new Error(`unknown action type ${a.type}`);
   await p.waitForTimeout(300);
 }
@@ -91,9 +93,9 @@ const score = (r, a) => (a.type === 'scroll' || !r.events ? r.longest : r.worst)
 const verdict = (ms) => (ms < GOOD ? 'good' : ms <= FIX ? 'look at' : 'fix');
 function words(a, v) {
   const what = a.type === 'type' ? 'typing' : a.type === 'scroll' ? 'scrolling' : `"${a.name}"`;
-  if (v === 'good') return `${what} feels immediate, even on a slow phone`;
-  if (v === 'look at') return `${what} lags a little on a slow phone`;
-  return `${what} lags clearly on a slow phone`;
+  if (v === 'good') return `${what} feels immediate, even on a slow device`;
+  if (v === 'look at') return `${what} lags a little on a slow device`;
+  return `${what} lags clearly on a slow device`;
 }
 
 async function profile(p, cdp, a) {
@@ -106,7 +108,7 @@ async function profile(p, cdp, a) {
 }
 
 export async function measure(pw, base, ids, actions) {
-  const browser = await pw.chromium.launch();
+  const browser = await pw.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] }); // a component's own scrollbars drawn and measured
   const rows = []; let worst = 'good';
   try {
     for (const id of ids) {
@@ -129,9 +131,10 @@ export async function measure(pw, base, ids, actions) {
         const r = {};
         for (const rate of [1, SLOW]) {
           const { p, cdp } = await open(rate);
+          for (const b of a.before ?? []) await run(p, b); // a sequence: played first, not measured
           await p.evaluate(RECORD); await run(p, a); r[rate] = await p.evaluate(RESULT);
           if (rate === SLOW && verdict(score(r[rate], a)) === 'fix') {
-            await p.close(); const again = await open(rate); r.top = await profile(again.p, again.cdp, a); await again.p.close();
+            await p.close(); const again = await open(rate); for (const b of a.before ?? []) await run(again.p, b); r.top = await profile(again.p, again.cdp, a); await again.p.close();
           } else await p.close();
         }
         const v = verdict(score(r[SLOW], a));
@@ -184,10 +187,14 @@ async function check() {
   const items = Array.from({ length: 100 }, (_, i) => `<li style="height:40px">Plant ${i + 1}: water on Monday</li>`).join('');
   writeFileSync(join(dir, 'index.json'), JSON.stringify({ v: 5, entries: {
     'plants--a-hundred': { type: 'story', id: 'plants--a-hundred', importPath: './Plants.stories.tsx' },
-    'notes--slow-field': { type: 'story', id: 'notes--slow-field', importPath: './Notes.stories.tsx' } } }));
+    'notes--slow-field': { type: 'story', id: 'notes--slow-field', importPath: './Notes.stories.tsx' },
+    'menu--outside': { type: 'story', id: 'menu--outside', importPath: './Menu.stories.tsx' } } }));
   writeFileSync(join(dir, 'iframe.html'), `<!doctype html><body><div id="storybook-root"></div><script>
     const id = new URLSearchParams(location.search).get('id'), root = document.getElementById('storybook-root');
     if (id === 'plants--a-hundred') root.innerHTML = '<ul style="height:400px;overflow-y:auto;margin:0">${items}</ul>';
+    else if (id === 'menu--outside') { root.innerHTML = '<button>Open</button>';
+      // Like a popover: the menu is added to the body, outside the story's root.
+      root.querySelector('button').onclick = () => { const m = document.createElement('div'); m.innerHTML = '<button>Water</button>'; m.querySelector('button').onclick = () => { document.title = 'watered'; }; document.body.append(m); }; }
     else { root.innerHTML = '<label>Note <textarea></textarea></label>';
       // A fixed amount of work, about 70 ms at normal speed (measured at load), so the slowdown applies to it.
       const work = (n) => { let x = 0; for (let i = 0; i < n; i++) x += Math.sqrt(i); return x; };
@@ -196,7 +203,8 @@ async function check() {
   </script></body>`);
   const server = await serve(dir);
   try {
-    const res = await measure(pw, `http://127.0.0.1:${server.address().port}`, ['plants--a-hundred', 'notes--slow-field'], {});
+    const res = await measure(pw, `http://127.0.0.1:${server.address().port}`, ['plants--a-hundred', 'notes--slow-field', 'menu--outside'],
+      { 'menu--outside': [{ type: 'click', name: 'Water', before: [{ type: 'click', name: 'Open' }] }] });
     console.log(report(res));
     const get = (id, t) => res.rows.find((x) => x.id === id && x.a?.type === t);
     console.assert(get('plants--a-hundred', 'scroll')?.v === 'good', 'the plain list should scroll well');
@@ -204,7 +212,8 @@ async function check() {
     console.assert(get('notes--slow-field', 'type')?.v === 'fix', 'a 70 ms key handler, 4x slowed, is to fix');
     console.assert(get('notes--slow-field', 'type')?.r.top?.length, 'a slow interaction gets its top functions');
     console.assert(res.worst === 'fix', 'the worst verdict is fix');
-    if (!(get('plants--a-hundred', 'scroll')?.v === 'good' && get('notes--slow-field', 'type')?.v === 'fix' && get('notes--slow-field', 'type')?.r.top?.length)) process.exit(1);
+    console.assert(get('menu--outside', 'click')?.v === 'good', 'a menu item outside the root, after a step, is clicked');
+    if (!(get('plants--a-hundred', 'scroll')?.v === 'good' && get('notes--slow-field', 'type')?.v === 'fix' && get('notes--slow-field', 'type')?.r.top?.length && get('menu--outside', 'click')?.v === 'good')) { process.exitCode = 1; return; }
     console.log('ok');
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 }
