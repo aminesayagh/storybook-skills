@@ -12,7 +12,9 @@
 //             {"type": "scroll"}]}; an action's "before": [actions] is played first
 //             on the same page and not measured; without it, a text field is typed in and a scrolling area scrolled.
 // --static    an existing production build, to skip building (never the dev server).
-// Exit 0 all good or to look at, 2 something to fix, 1 an error.
+// Exit 0 all good or to look at, 2 something to fix, 1 an action that could not run, or an error.
+// A click searches the whole page for anything a person clicks (button, link, menu item, option, tab…);
+// "role": "menuitem" in an action narrows it.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -71,18 +73,25 @@ async function autoActions(p) {
   return acts;
 }
 
+// What a person clicks. Inert parts (behind an open menu or dialog) and hidden ones are left out.
+const CLICKABLE = ['button', 'link', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'option', 'tab', 'checkbox', 'radio', 'switch'];
+const WAIT = 5000; // an action that can't start within 5 s is reported, and the others still run
+
 async function run(p, a) {
   const root = p.locator('#storybook-root');
   if (a.type === 'type') {
     const field = (a.into ? p.getByLabel(a.into) : root.locator('textarea, input:not([type]), input[type=text], input[type=search], [contenteditable=true]')).last();
-    await field.click(); await p.keyboard.type(a.text ?? 'A short line typed at a normal pace', { delay: 60 });
+    await field.click({ timeout: WAIT }); await p.keyboard.type(a.text ?? 'A short line typed at a normal pace', { delay: 60 });
   } else if (a.type === 'scroll') {
     const box = await p.evaluate(() => { const n = [...document.querySelectorAll('#storybook-root *')].find((x) => /(auto|scroll)/.test(getComputedStyle(x).overflowY) && x.scrollHeight > x.clientHeight + 20); const r = n?.getBoundingClientRect(); return r && { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 200) }; });
     if (box) await p.mouse.move(box.x, box.y);
     for (let i = 0; i < 40; i++) { await p.mouse.wheel(0, i < 20 ? 400 : -400); await p.waitForTimeout(30); }
   } else if (a.type === 'click') {
     // The whole page: menus, popovers and dialogs are often placed outside the story's root.
-    await p.getByRole('button', { name: a.name }).first().click(); await p.waitForTimeout(a.wait ?? 500);
+    // "role" in the action settles a doubt between two roles with the same name.
+    const target = (a.role ? [a.role] : CLICKABLE).map((r) => p.getByRole(r, { name: a.name })).reduce((x, y) => x.or(y));
+    await target.and(p.locator(':not([inert], [inert] *)')).filter({ visible: true }).first().click({ timeout: WAIT });
+    await p.waitForTimeout(a.wait ?? 500);
   } else throw new Error(`unknown action type ${a.type}`);
   await p.waitForTimeout(300);
 }
@@ -109,7 +118,9 @@ async function profile(p, cdp, a) {
 
 export async function measure(pw, base, ids, actions) {
   const browser = await pw.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] }); // a component's own scrollbars drawn and measured
-  const rows = []; let worst = 'good';
+  const rows = []; let worst = 'good', failed = false;
+  const why = (e) => e.message.split('\n')[0].slice(0, 160);
+  const closeAll = async () => { for (const c of browser.contexts()) await c.close(); };
   try {
     for (const id of ids) {
       // One page and one interaction at a time: run together they would slow each other down.
@@ -122,33 +133,37 @@ export async function measure(pw, base, ids, actions) {
         await cdp.send('Emulation.setCPUThrottlingRate', { rate });
         return { p, cdp };
       };
-      const first = await open(1);
-      const acts = actions[id] ?? (await autoActions(first.p));
-      const parts = await first.p.evaluate(() => document.querySelectorAll('#storybook-root *').length);
-      await first.p.close();
+      let acts, parts;
+      try {
+        const first = await open(1);
+        acts = actions[id] ?? (await autoActions(first.p));
+        parts = await first.p.evaluate(() => document.querySelectorAll('#storybook-root *').length);
+        await first.p.close();
+      } catch (e) { await closeAll(); failed = true; rows.push({ id, error: why(e) }); continue; }
       if (!acts.length) { rows.push({ id, parts, none: true }); continue; }
       for (const a of acts) {
         const r = {};
-        for (const rate of [1, SLOW]) {
+        try { for (const rate of [1, SLOW]) {
           const { p, cdp } = await open(rate);
           for (const b of a.before ?? []) await run(p, b); // a sequence: played first, not measured
           await p.evaluate(RECORD); await run(p, a); r[rate] = await p.evaluate(RESULT);
           if (rate === SLOW && verdict(score(r[rate], a)) === 'fix') {
             await p.close(); const again = await open(rate); for (const b of a.before ?? []) await run(again.p, b); r.top = await profile(again.p, again.cdp, a); await again.p.close();
           } else await p.close();
-        }
+        } } catch (e) { await closeAll(); failed = true; rows.push({ id, parts, a, error: why(e) }); continue; }
         const v = verdict(score(r[SLOW], a));
         if (v === 'fix' || (v === 'look at' && worst === 'good')) worst = v;
         rows.push({ id, parts, a, r, v });
       }
     }
   } finally { await browser.close(); }
-  return { rows, worst };
+  return { rows, worst, failed };
 }
 
 export function report({ rows }) {
   const out = [];
   for (const x of rows) {
+    if (x.error) { out.push(`${x.id}${x.a ? `, ${label(x.a)}` : ''}: COULD NOT RUN, ${x.error}`); continue; }
     if (x.none) { out.push(`${x.id} (${x.parts} parts): nothing to try; pass its interactions with --actions`); continue; }
     const n = x.r[1], s = x.r[SLOW];
     const cell = (r) => (r.events ? `median ${Math.round(r.median)}, worst ${Math.round(r.worst)} ms` : `no input event`) + `, ${r.late} frames over ${LATE} ms (longest ${r.longest})`;
@@ -175,7 +190,7 @@ async function main() {
     server = await serve(dir);
     const res = await measure(pw, `http://127.0.0.1:${server.address().port}`, ids, actions);
     console.log(report(res));
-    process.exitCode = res.worst === 'fix' ? 2 : 0;
+    process.exitCode = res.failed ? 1 : res.worst === 'fix' ? 2 : 0;
   } finally { server?.close(); if (tmp) rmSync(tmp, { recursive: true, force: true }); }
 }
 
@@ -192,9 +207,12 @@ async function check() {
   writeFileSync(join(dir, 'iframe.html'), `<!doctype html><body><div id="storybook-root"></div><script>
     const id = new URLSearchParams(location.search).get('id'), root = document.getElementById('storybook-root');
     if (id === 'plants--a-hundred') root.innerHTML = '<ul style="height:400px;overflow-y:auto;margin:0">${items}</ul>';
-    else if (id === 'menu--outside') { root.innerHTML = '<button>Open</button>';
-      // Like a popover: the menu is added to the body, outside the story's root.
-      root.querySelector('button').onclick = () => { const m = document.createElement('div'); m.innerHTML = '<button>Water</button>'; m.querySelector('button').onclick = () => { document.title = 'watered'; }; document.body.append(m); }; }
+    else if (id === 'menu--outside') { root.innerHTML = '<button>Open</button><div class="behind"><button>Water</button></div>';
+      // Like a real menu: added to the body, outside the story's root, with role="menuitem" items,
+      // while what is behind it is made inert (and holds a button of the same name).
+      root.querySelector('button').onclick = () => { root.querySelector('.behind').inert = true;
+        const m = document.createElement('div'); m.setAttribute('role', 'menu'); m.innerHTML = '<div role="menuitem" tabindex="-1">Water</div>';
+        m.firstChild.onclick = () => { document.title = 'watered'; }; document.body.append(m); }; }
     else { root.innerHTML = '<label>Note <textarea></textarea></label>';
       // A fixed amount of work, about 70 ms at normal speed (measured at load), so the slowdown applies to it.
       const work = (n) => { let x = 0; for (let i = 0; i < n; i++) x += Math.sqrt(i); return x; };
@@ -204,7 +222,7 @@ async function check() {
   const server = await serve(dir);
   try {
     const res = await measure(pw, `http://127.0.0.1:${server.address().port}`, ['plants--a-hundred', 'notes--slow-field', 'menu--outside'],
-      { 'menu--outside': [{ type: 'click', name: 'Water', before: [{ type: 'click', name: 'Open' }] }] });
+      { 'menu--outside': [{ type: 'click', name: 'Water', before: [{ type: 'click', name: 'Open' }] }, { type: 'click', name: 'Nothing by this name' }] });
     console.log(report(res));
     const get = (id, t) => res.rows.find((x) => x.id === id && x.a?.type === t);
     console.assert(get('plants--a-hundred', 'scroll')?.v === 'good', 'the plain list should scroll well');
@@ -212,8 +230,10 @@ async function check() {
     console.assert(get('notes--slow-field', 'type')?.v === 'fix', 'a 70 ms key handler, 4x slowed, is to fix');
     console.assert(get('notes--slow-field', 'type')?.r.top?.length, 'a slow interaction gets its top functions');
     console.assert(res.worst === 'fix', 'the worst verdict is fix');
-    console.assert(get('menu--outside', 'click')?.v === 'good', 'a menu item outside the root, after a step, is clicked');
-    if (!(get('plants--a-hundred', 'scroll')?.v === 'good' && get('notes--slow-field', 'type')?.v === 'fix' && get('notes--slow-field', 'type')?.r.top?.length && get('menu--outside', 'click')?.v === 'good')) { process.exitCode = 1; return; }
+    console.assert(get('menu--outside', 'click')?.v === 'good', 'a menu item outside the root, after a step, is clicked, not the inert button behind it');
+    const missing = res.rows.find((x) => x.a?.name === 'Nothing by this name');
+    console.assert(missing?.error && res.failed, 'an action that cannot run is reported, and the run goes on');
+    if (!(get('plants--a-hundred', 'scroll')?.v === 'good' && get('notes--slow-field', 'type')?.v === 'fix' && get('notes--slow-field', 'type')?.r.top?.length && get('menu--outside', 'click')?.v === 'good' && !get('menu--outside', 'click')?.error && missing?.error && res.failed)) { process.exitCode = 1; return; }
     console.log('ok');
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 }

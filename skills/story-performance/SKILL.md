@@ -32,7 +32,8 @@ A component that lists or grows (a list, a feed, a chat, a table, comments) is j
   { "plants--a-hundred": [{ "type": "click", "name": "Water all" }, { "type": "type", "into": "Search", "text": "fern" }, { "type": "scroll" }] }
   ```
 
-- For a sequence (open a menu, then click an item; answer one question, then the next), give the earlier steps in `"before"`: they are played on the same page and not measured. `{ "type": "click", "name": "Water", "before": [{ "type": "click", "name": "Open menu" }] }`. Buttons are searched on the whole page, so items of menus, popovers and dialogs placed outside the story are found.
+- For a sequence (open a menu, then click an item; answer one question, then the next), give the earlier steps in `"before"`: they are played on the same page and not measured. `{ "type": "click", "name": "Water", "before": [{ "type": "click", "name": "Open menu" }] }`. A click is searched on the whole page, so items of menus, popovers and dialogs placed outside the story are found, among everything a person clicks (button, link, menu item, option, tab, checkbox, radio, switch); what is inert or hidden behind an open menu is left out. Add `"role": "menuitem"` to an action when two roles share a name.
+- An action that can't start within 5 seconds is reported as "could not run" with its reason; the others still run, and the script ends with exit 1.
 - Each interaction is measured at normal speed and with the CPU slowed 4 times, which stands for a slow device. The script records the time from input to screen (median and worst) and the frames over 50 ms.
 
 ## 3. Verdict
