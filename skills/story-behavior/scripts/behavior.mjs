@@ -40,7 +40,9 @@ const COLLECT = () => {
   const root = document.querySelector('#storybook-root');
   const sel = 'button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=tab], [role=checkbox], [role=radio], [role=switch]';
   const pointer = (n) => n && getComputedStyle(n).cursor === 'pointer';
-  const shown = (n) => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); return r.width > 0 && r.height > 0 && s.visibility === 'visible' && !n.closest('[inert]'); };
+  // What a person can point at: a size, visible, not inert, and not see-through (opacity 0 on it or around it).
+  const shown = (n) => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); if (!(r.width > 0 && r.height > 0 && s.visibility === 'visible') || n.closest('[inert]')) return false;
+    for (let a = n; a && a !== root.parentElement; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
   const list = [...root.querySelectorAll('*')].filter((n) => (n.matches(sel) || (pointer(n) && !pointer(n.parentElement))) && shown(n));
   const keyOf = (n) => `${n.tagName.toLowerCase()}|${n.getAttribute('role') ?? ''}|${[...n.classList].sort().join('.')}`;
   return list.map((n, i) => {
@@ -71,11 +73,13 @@ const SNAP = (i) => {
   // Boxes holding a text cut with an ellipsis (the text itself or any box around it, up to the root).
   const cut = new Set();
   for (const t of root.querySelectorAll('*')) if (getComputedStyle(t).textOverflow === 'ellipsis') for (let n = t; n && n !== root; n = n.parentElement) cut.add(n);
+  // Visible to a person: its own and every ancestor's opacity above 0, visibility visible, a size.
+  const visible = (n) => { if (!n.offsetWidth || !n.offsetHeight || getComputedStyle(n).visibility !== 'visible') return false; for (let a = n; a && a !== root.parentElement; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
   return {
     styles: [el, ...inside, ...up].map(style),
     seen: inside.map(seen),
     boxes: others.map((n) => [n.tagName.toLowerCase() + (n.textContent.trim() ? ` "${n.textContent.trim().slice(0, 20)}"` : ''), n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight,
-      cut.has(n)]),
+      cut.has(n), visible(n)]),
   };
 };
 // A part moved when its place or height changed. A text cut with an ellipsis, or a box holding one,
@@ -87,7 +91,8 @@ const ANIMS = (i) => {
   const el = i == null ? null : document.querySelector(`[data-sb-behavior="${i}"]`);
   const MOVE = /^(transform|translate|scale|rotate|width|height|top|left|right|bottom|inset|margin)/;
   const name = (a) => { const n = a.effect?.target; if (!n) return 'animation'; const c = typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/)[0] : ''; return (n.getAttribute('role') === 'tooltip' ? 'tooltip ' : '') + n.tagName.toLowerCase() + c; };
-  const running = document.getAnimations().filter((a) => a.playState === 'running');
+  // Time-based animations only: a scroll-driven one (animation-timeline) always "runs" and never ends.
+  const running = document.getAnimations().filter((a) => a.playState === 'running' && a.timeline instanceof DocumentTimeline);
   const finite = running.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
   const props = (a) => (a.transitionProperty ? [a.transitionProperty] : (a.effect?.getKeyframes() ?? []).flatMap((k) => Object.keys(k)));
   return {
@@ -142,10 +147,12 @@ async function spread(browser, base, id, els, reduce, each) {
 }
 
 // An element the story itself replaced or removed is noted as gone; the others are still checked.
-let gone = null;
+let gone = null, stuck = null; // per story: elements replaced by the story; elements that couldn't be checked
 async function guard(p, x, each) {
   try { await each(p, x); } catch (e) {
-    if (await p.evaluate((i) => !document.querySelector(`[data-sb-behavior="${i}"]`), x.i).catch(() => false)) { gone.add(x.label); await calm(p).catch(() => {}); } else throw e;
+    const missing = await p.evaluate((i) => !document.querySelector(`[data-sb-behavior="${i}"]`), x.i).catch(() => false);
+    if (missing) gone.add(x.label); else stuck.add(`${x.label}, ${e.message.split('\n')[0].slice(0, 120)}`);
+    await calm(p).catch(() => {});
   }
 }
 
@@ -161,7 +168,8 @@ async function hover(p, x, fail, endless) {
   }
   const s1 = await p.evaluate(SNAP, x.i);
   if (s1.styles.some((v, k) => v !== s0.styles[k]) === x.disabled) fail(x, 'change');
-  const m = s1.boxes.filter((b, k) => s0.boxes[k] && b[3] * b[4] > 0 && s0.boxes[k][3] * s0.boxes[k][4] > 0 && moved(s0.boxes[k], b));
+  // Only parts seen in both states: one that appears (opacity 0 at rest, then in the flow) doesn't jump.
+  const m = s1.boxes.filter((b, k) => s0.boxes[k] && b[6] && s0.boxes[k][6] && moved(s0.boxes[k], b));
   const names = [...new Set(m.map((b) => b[0]))];
   if (m.length) fail(x, 'shift', names.slice(0, 2).join(', ') + (names.length > 2 ? ` and ${names.length - 2} more` : ''));
   await calm(p);
@@ -199,7 +207,7 @@ async function smooth(p, x, fail) {
 }
 
 async function story(browser, base, id, acts) {
-  const fails = [], endless = new Set(); gone = new Set();
+  const fails = [], endless = new Set(); gone = new Set(); stuck = new Set();
   const p0 = await open(browser, base, id, false);
   const els = await p0.evaluate(COLLECT); await p0.close();
   // One copy of each kind of element: an "all variations" story repeats them many times.
@@ -224,7 +232,7 @@ async function story(browser, base, id, acts) {
   // A box around a button, the button and its icon often fail for the same reason: keep the outer one.
   const kept = fails.filter((f) => !(f.parentKey && fails.some((g) => g.key === f.parentKey && g.check === f.check)))
     .filter((f, n, all) => { if (!f.part) return true; const same = all.filter((g) => g.part === f.part).sort((a, b) => a.i - b.i); f.kinds = same.length; return same[0] === f; }); // the first in the page, whatever page saw it first
-  return { id, fails: kept, endless: [...endless].map((e) => `${id}: ${e}`), gone: [...gone].map((g) => `${id}: ${g}`), count: els.length, kinds: one.length };
+  return { id, fails: kept, endless: [...endless].map((e) => `${id}: ${e}`), gone: [...gone].map((g) => `${id}: ${g}`), stuck: [...stuck].map((g) => `${id}: could not check ${g}`), count: els.length, kinds: one.length };
 }
 
 export async function inspect(pw, base, ids, actions = {}, onStory = () => {}) {
@@ -234,7 +242,7 @@ export async function inspect(pw, base, ids, actions = {}, onStory = () => {}) {
     for (const id of ids) {
       try {
         const r = await story(browser, base, id, actions[id] ?? []);
-        res.fails.push(...r.fails); res.endless.push(...r.endless); res.gone.push(...r.gone); res.count += r.count; onStory(r);
+        res.fails.push(...r.fails); res.endless.push(...r.endless); res.gone.push(...r.gone); res.broken.push(...r.stuck); res.count += r.count; onStory(r);
       } catch (e) {
         const b = `${id}: could not check, ${e.message.split('\n')[0].slice(0, 160)}`; res.broken.push(b); onStory({ id, broken: b });
         for (const c of browser.contexts()) await c.close();
@@ -255,7 +263,7 @@ const excused = (f, list) => list.some((e) => (e.story === '*' || e.story === f.
 const line = (f) => `- ${f.id}, ${f.label}${f.kinds > 1 ? ` (seen on ${f.kinds} kinds of elements)` : f.copies > 1 ? ` (and its ${f.copies - 1} other copies)` : ''}: ${SAY[f.check](f)}  [${f.check}]`;
 
 // Printed as each story ends, so that a stopped run keeps what was done.
-export const storyLines = (r, list = []) => (r.broken ? [`- ${r.broken}`] : r.fails.filter((f) => !excused(f, list)).map(line));
+export const storyLines = (r, list = []) => (r.broken ? [`- ${r.broken}`] : [...r.fails.filter((f) => !excused(f, list)).map(line), ...r.stuck.map((b) => `- ${b}`)]);
 
 export function report(res, list = []) {
   const fails = res.fails.filter((f) => !excused(f, list)), skipped = res.fails.length - fails.length, out = [];
@@ -296,12 +304,15 @@ async function check() {
     .grow:hover{padding:14px}.slow{transition:background 3s}.slow:hover{background:#999}.jank:hover{background:#ccc}.on{background:#bbb}
     .harvest{transition:transform .2s,background .15s}.harvest:hover{transform:translateY(-2px);background:#ccc}
     .zt{position:absolute;opacity:0;transform:scale(.9);transition:opacity .15s,transform .15s;pointer-events:none}.zt.open{opacity:1;transform:none}
-    .wrap{display:flex;flex:1;min-width:0}`;
+    .wrap{display:flex;flex:1;min-width:0}
+    .list{height:60px;overflow-y:auto;scroll-timeline:--list}.shade{height:4px;background:#000;animation:shade linear both;animation-timeline:--list}@keyframes shade{from{opacity:0}to{opacity:.3}}
+    .line{width:400px}.reveal{position:absolute;top:0;right:0;opacity:0}.line:hover .reveal,.line:focus-within .reveal{position:static;opacity:1}`;
   const good = `<button class="ok">Water</button><span><button class="icon" aria-label="Delete">${icon}</button><span role="tooltip" class="tip">Delete</span></span>
     <button disabled>Sold out</button><div class="row" tabindex="0">Fern <span class="act">edit</span></div><button class="ok lift">Plant</button><div class="spin"></div>
     <div class="card">Tulip <button class="ok more">More</button> <span class="act">edit</span></div><button class="ok photo">${photo}</button>
     <div style="display:flex;width:260px"><span class="txt">A very long plant name that does not fit in the row</span><button class="ok pin">Pin<span class="star"> *</span></button></div>
-    <div style="display:flex;width:260px"><button class="ok wrap"><span class="txt">Another plant name far too long for its row</span></button><button class="ok pin2 pin">Pin<span class="star"> *</span></button></div>`;
+    <div style="display:flex;width:260px"><button class="ok wrap"><span class="txt">Another plant name far too long for its row</span></button><button class="ok pin2 pin">Pin<span class="star"> *</span></button></div>
+    <div class="list"><div class="shade"></div>${'<p>Rose bed</p>'.repeat(6)}</div><div class="line"><button class="ok title">Rose</button><button class="ok reveal">Share</button></div>`;
   const bad = `${'<button class="plain">Rake</button>'.repeat(3)}<button class="compost">Compost</button><button class="ok grow">Seeds</button><p>Next row</p><button class="icon">${icon}</button>
     <div class="row">Moss <span class="act">edit</span></div><button class="slow">Prune</button><button class="jank">Sow</button>
     <button class="harvest">Harvest</button><button class="ok stuck">Weed</button><button class="ok za">Mulch</button><button class="ok zb">Hoe</button><div role="tooltip" class="zt">Garden tool</div>`;
