@@ -39,8 +39,8 @@ export async function pictures(pw, base, ids, out, globals = [''], width = 1024,
         // container), keep it and say the story is cut there, as it would be in the app.
         // The content's right edge, plus the same space as on its left (scrollWidth leaves out the end padding).
         const wide = await p.evaluate(() => { const boxes = [...document.querySelectorAll('#storybook-root *')].map((n) => n.getBoundingClientRect()).filter((b) => b.width);
-          const inner = boxes.filter((b) => b.width < innerWidth); // full-width wrappers start at 0 and say nothing of the padding
-          const left = Math.max(0, Math.min(...(inner.length ? inner : boxes).map((b) => b.left))), right = Math.max(document.documentElement.scrollWidth, ...boxes.map((b) => b.right));
+          const inset = boxes.map((b) => b.left).filter((x) => x > 0); // wrappers start at 0 and say nothing of the padding
+          const left = inset.length ? Math.min(...inset) : 0, right = Math.max(document.documentElement.scrollWidth, ...boxes.map((b) => b.right));
           return Math.ceil(right + left); });
         if (wide > width) {
           if (fixed) notes.push(`${id}${g ? ` (${g})` : ''}: ${wide} px wide, cut at the ${width} px of --width`);
