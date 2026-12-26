@@ -68,19 +68,23 @@ const SNAP = (i) => {
   const group = new Set([el, ...inside, ...up]);
   // Layout boxes (offset*), which ignore transforms: a spinner turning is not a part moving.
   const others = [...root.querySelectorAll('*')].filter((n) => n instanceof HTMLElement && !group.has(n) && !n.closest('[role=tooltip]'));
+  // Boxes holding a text cut with an ellipsis (the text itself or any box around it, up to the root).
+  const cut = new Set();
+  for (const t of root.querySelectorAll('*')) if (getComputedStyle(t).textOverflow === 'ellipsis') for (let n = t; n && n !== root; n = n.parentElement) cut.add(n);
   return {
     styles: [el, ...inside, ...up].map(style),
     seen: inside.map(seen),
     boxes: others.map((n) => [n.tagName.toLowerCase() + (n.textContent.trim() ? ` "${n.textContent.trim().slice(0, 20)}"` : ''), n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight,
-      getComputedStyle(n).textOverflow === 'ellipsis']),
+      cut.has(n)]),
   };
 };
-// A part moved when its place or height changed. A text cut with an ellipsis may get narrower to make
-// room for an icon: same place, same height, nothing jumps.
+// A part moved when its place or height changed. A text cut with an ellipsis, or a box holding one,
+// may get narrower to make room for an icon: same place, same height, nothing jumps.
 const moved = (a, b) => a[1] !== b[1] || a[2] !== b[2] || a[4] !== b[4] || (a[3] !== b[3] && !a[5]);
 
 const FRAMES = () => { const w = window; w.__fr = []; let t = performance.now(); const f = (n) => { if (!w.__fr) return; w.__fr.push(n - t); t = n; requestAnimationFrame(f); }; requestAnimationFrame(f); };
-const ANIMS = () => {
+const ANIMS = (i) => {
+  const el = i == null ? null : document.querySelector(`[data-sb-behavior="${i}"]`);
   const MOVE = /^(transform|translate|scale|rotate|width|height|top|left|right|bottom|inset|margin)/;
   const name = (a) => { const n = a.effect?.target; if (!n) return 'animation'; const c = typeof n.className === 'string' && n.className.trim() ? '.' + n.className.trim().split(/\s+/)[0] : ''; return (n.getAttribute('role') === 'tooltip' ? 'tooltip ' : '') + n.tagName.toLowerCase() + c; };
   const running = document.getAnimations().filter((a) => a.playState === 'running');
@@ -89,7 +93,7 @@ const ANIMS = () => {
   return {
     finite: finite.length,
     endless: running.filter((a) => a.effect?.getComputedTiming().endTime === Infinity).map(name),
-    moving: finite.flatMap((a) => props(a).filter((p) => MOVE.test(p)).map((p) => `${p} on ${name(a)}`)),
+    moving: finite.flatMap((a) => props(a).filter((p) => MOVE.test(p)).map((p) => ({ what: `${p} on ${name(a)}`, outside: !!el && !el.contains(a.effect?.target) }))),
   };
 };
 // Run in the page, so each is whole: no outside names.
@@ -112,11 +116,21 @@ const until = async (p, fn, limit) => { const t = Date.now(); for (;;) { if (awa
 async function calm(p) { await p.mouse.move(...AWAY); await settle(p, 5000); await until(p, NOTIPS, 2000); await settle(p, 5000); }
 const jumps = async (p) => { const f = (await p.evaluate(() => { const r = window.__fr.slice(1); window.__fr = null; return r; })).filter((x) => x > FRAME); return f.length ? `${f.length} frame${f.length > 1 ? 's' : ''} over ${FRAME} ms, longest ${Math.round(Math.max(...f))} ms` : ''; };
 
+// Before the page's scripts: catch Storybook's channel as it is set, to know when the story,
+// its play function included, has finished rendering ('storyRendered', or an error).
+const WATCH = () => {
+  let ch; Object.defineProperty(window, '__STORYBOOK_ADDONS_CHANNEL__', { configurable: true, get: () => ch, set: (v) => {
+    ch = v; window.__sbChannel = true; const done = () => { window.__sbDone = true; };
+    ['storyRendered', 'storyErrored', 'storyThrewException', 'playFunctionThrewException', 'storyMissing'].forEach((e) => v?.on?.(e, done)); } });
+};
+
 async function open(browser, base, id, reduce) {
   const p = await browser.newPage({ viewport: VIEW });
+  await p.addInitScript(WATCH);
   if (reduce) await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.goto(`${base}/iframe.html?id=${encodeURIComponent(id)}&viewMode=story`);
   await p.locator('#storybook-root > *').first().waitFor({ timeout: 30000 });
+  await p.waitForFunction(() => window.__sbDone || !window.__sbChannel, null, { timeout: 30000 });
   await p.evaluate(COLLECT);
   await calm(p);
   return p;
@@ -124,7 +138,15 @@ async function open(browser, base, id, reduce) {
 // Runs `each` for every element, spread over a few pages side by side.
 async function spread(browser, base, id, els, reduce, each) {
   const parts = Array.from({ length: PAGES }, (_, k) => els.filter((_, n) => n % PAGES === k)).filter((x) => x.length);
-  await Promise.all(parts.map(async (part) => { const p = await open(browser, base, id, reduce); try { for (const x of part) await each(p, x); } finally { await p.close(); } }));
+  await Promise.all(parts.map(async (part) => { const p = await open(browser, base, id, reduce); try { for (const x of part) await guard(p, x, each); } finally { await p.close(); } }));
+}
+
+// An element the story itself replaced or removed is noted as gone; the others are still checked.
+let gone = null;
+async function guard(p, x, each) {
+  try { await each(p, x); } catch (e) {
+    if (await p.evaluate((i) => !document.querySelector(`[data-sb-behavior="${i}"]`), x.i).catch(() => false)) { gone.add(x.label); await calm(p).catch(() => {}); } else throw e;
+  }
 }
 
 async function hover(p, x, fail, endless) {
@@ -162,9 +184,11 @@ async function hover(p, x, fail, endless) {
 // Reduced motion: nothing moves or changes size on hover, tooltips included; a fade is fine.
 async function still(p, x, fail) {
   await p.locator(`[data-sb-behavior="${x.i}"]`).hover({ timeout: WAIT });
-  const seen = new Set(), t = Date.now();
-  while (Date.now() - t < TIP + 300) { (await p.evaluate(ANIMS)).moving.forEach((m) => seen.add(m)); await p.waitForTimeout(50); }
-  if (seen.size) fail(x, 'motion', [...seen].join(', '));
+  const own = new Set(), out = new Set(), t = Date.now();
+  while (Date.now() - t < TIP + 300) { (await p.evaluate(ANIMS, x.i)).moving.forEach((m) => (m.outside ? out : own).add(m.what)); await p.waitForTimeout(50); }
+  if (own.size) fail(x, 'motion', [...own].join(', '));
+  // A part outside the element (a shared tooltip) is one fault, however many kinds of element show it.
+  for (const m of out) fail(x, 'motion', m, m);
   await calm(p);
 }
 
@@ -175,17 +199,17 @@ async function smooth(p, x, fail) {
 }
 
 async function story(browser, base, id, acts) {
-  const fails = [], endless = new Set();
+  const fails = [], endless = new Set(); gone = new Set();
   const p0 = await open(browser, base, id, false);
   const els = await p0.evaluate(COLLECT); await p0.close();
   // One copy of each kind of element: an "all variations" story repeats them many times.
   const copies = {}; els.forEach((x) => { copies[x.key] = (copies[x.key] ?? 0) + 1; });
   const one = els.filter((x, n) => els.findIndex((y) => y.key === x.key) === n);
-  const fail = (x, check, detail) => fails.push({ id, label: x.label, key: x.key, parentKey: x.parentKey, copies: copies[x.key] ?? 1, check, disabled: x.disabled, detail });
+  const fail = (x, check, detail, part) => fails.push({ id, i: x.i, label: x.label, key: x.key, parentKey: x.parentKey, copies: copies[x.key] ?? 1, check, disabled: x.disabled, detail, part });
   await spread(browser, base, id, one, false, (p, x) => hover(p, x, fail, endless));
   await spread(browser, base, id, one, true, (p, x) => still(p, x, fail));
   const p = await open(browser, base, id, false);
-  try { for (const x of one) await smooth(p, x, fail); } finally { await p.close(); }
+  try { for (const x of one) await guard(p, x, (q, y) => smooth(q, y, fail)); } finally { await p.close(); }
   // Clicks from --actions: watched for their animation only (their result is the story's own test).
   for (const a of acts) {
     const q = await open(browser, base, id, false), x = { label: `click "${a.name ?? a.type}"`, key: `click ${a.name}` };
@@ -198,18 +222,19 @@ async function story(browser, base, id, acts) {
     } finally { await q.close(); }
   }
   // A box around a button, the button and its icon often fail for the same reason: keep the outer one.
-  const kept = fails.filter((f) => !(f.parentKey && fails.some((g) => g.key === f.parentKey && g.check === f.check)));
-  return { id, fails: kept, endless: [...endless].map((e) => `${id}: ${e}`), count: els.length, kinds: one.length };
+  const kept = fails.filter((f) => !(f.parentKey && fails.some((g) => g.key === f.parentKey && g.check === f.check)))
+    .filter((f, n, all) => { if (!f.part) return true; const same = all.filter((g) => g.part === f.part).sort((a, b) => a.i - b.i); f.kinds = same.length; return same[0] === f; }); // the first in the page, whatever page saw it first
+  return { id, fails: kept, endless: [...endless].map((e) => `${id}: ${e}`), gone: [...gone].map((g) => `${id}: ${g}`), count: els.length, kinds: one.length };
 }
 
 export async function inspect(pw, base, ids, actions = {}, onStory = () => {}) {
   const browser = await pw.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
-  const res = { fails: [], endless: [], broken: [], count: 0, stories: ids.length };
+  const res = { fails: [], endless: [], gone: [], broken: [], count: 0, stories: ids.length };
   try {
     for (const id of ids) {
       try {
         const r = await story(browser, base, id, actions[id] ?? []);
-        res.fails.push(...r.fails); res.endless.push(...r.endless); res.count += r.count; onStory(r);
+        res.fails.push(...r.fails); res.endless.push(...r.endless); res.gone.push(...r.gone); res.count += r.count; onStory(r);
       } catch (e) {
         const b = `${id}: could not check, ${e.message.split('\n')[0].slice(0, 160)}`; res.broken.push(b); onStory({ id, broken: b });
         for (const c of browser.contexts()) await c.close();
@@ -227,7 +252,7 @@ export function exceptions(md) {
     .map(([story, element, check, reason]) => ({ story, element, check, reason }));
 }
 const excused = (f, list) => list.some((e) => (e.story === '*' || e.story === f.id) && (e.element === '*' || e.element === f.label) && e.check === f.check && e.reason);
-const line = (f) => `- ${f.id}, ${f.label}${f.copies > 1 ? ` (and its ${f.copies - 1} other copies)` : ''}: ${SAY[f.check](f)}  [${f.check}]`;
+const line = (f) => `- ${f.id}, ${f.label}${f.kinds > 1 ? ` (seen on ${f.kinds} kinds of elements)` : f.copies > 1 ? ` (and its ${f.copies - 1} other copies)` : ''}: ${SAY[f.check](f)}  [${f.check}]`;
 
 // Printed as each story ends, so that a stopped run keeps what was done.
 export const storyLines = (r, list = []) => (r.broken ? [`- ${r.broken}`] : r.fails.filter((f) => !excused(f, list)).map(line));
@@ -237,6 +262,7 @@ export function report(res, list = []) {
   const bad = fails.length + res.broken.length;
   if (bad) out.push(`${bad} problem${bad > 1 ? 's' : ''} (listed above). Everything else passed: ${res.count} elements in ${res.stories} stories, on hover, leaving, focus, tooltips, animations and reduced motion.`);
   else out.push(`All ${res.count} elements of ${res.stories} stories behave right on hover, on focus and in their animations.`);
+  if (res.gone.length) out.push(`Gone before they could be checked (the story replaced them): ${res.gone.join('; ')}.`);
   if (res.endless.length) out.push(`Endless animations, not failed: ${[...new Set(res.endless)].join('; ')}.`);
   if (skipped) out.push(`${skipped} known exception${skipped > 1 ? 's' : ''} from the project's Design rules.md left out.`);
   return { text: out.join('\n'), failed: bad > 0, fails };
@@ -268,20 +294,30 @@ async function check() {
     .lift{transition:transform .2s}.lift:hover{transform:translateY(-2px)}@media (prefers-reduced-motion:reduce){.lift{transition:none}}
     .spin{width:10px;height:10px;background:#888;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
     .grow:hover{padding:14px}.slow{transition:background 3s}.slow:hover{background:#999}.jank:hover{background:#ccc}.on{background:#bbb}
-    .harvest{transition:transform .2s,background .15s}.harvest:hover{transform:translateY(-2px);background:#ccc}`;
+    .harvest{transition:transform .2s,background .15s}.harvest:hover{transform:translateY(-2px);background:#ccc}
+    .zt{position:absolute;opacity:0;transform:scale(.9);transition:opacity .15s,transform .15s;pointer-events:none}.zt.open{opacity:1;transform:none}
+    .wrap{display:flex;flex:1;min-width:0}`;
   const good = `<button class="ok">Water</button><span><button class="icon" aria-label="Delete">${icon}</button><span role="tooltip" class="tip">Delete</span></span>
     <button disabled>Sold out</button><div class="row" tabindex="0">Fern <span class="act">edit</span></div><button class="ok lift">Plant</button><div class="spin"></div>
     <div class="card">Tulip <button class="ok more">More</button> <span class="act">edit</span></div><button class="ok photo">${photo}</button>
-    <div style="display:flex;width:260px"><span class="txt">A very long plant name that does not fit in the row</span><button class="ok pin">Pin<span class="star"> *</span></button></div>`;
+    <div style="display:flex;width:260px"><span class="txt">A very long plant name that does not fit in the row</span><button class="ok pin">Pin<span class="star"> *</span></button></div>
+    <div style="display:flex;width:260px"><button class="ok wrap"><span class="txt">Another plant name far too long for its row</span></button><button class="ok pin2 pin">Pin<span class="star"> *</span></button></div>`;
   const bad = `${'<button class="plain">Rake</button>'.repeat(3)}<button class="compost">Compost</button><button class="ok grow">Seeds</button><p>Next row</p><button class="icon">${icon}</button>
     <div class="row">Moss <span class="act">edit</span></div><button class="slow">Prune</button><button class="jank">Sow</button>
-    <button class="harvest">Harvest</button><button class="ok stuck">Weed</button>`;
+    <button class="harvest">Harvest</button><button class="ok stuck">Weed</button><button class="ok za">Mulch</button><button class="ok zb">Hoe</button><div role="tooltip" class="zt">Garden tool</div>`;
+  const played = '<button class="ok">Water</button>', replaced = '<button class="ok">Water</button><button class="two">Feed</button>'; // Feed, added by the play function, has no hover look
   writeFileSync(join(dir, 'index.json'), JSON.stringify({ v: 5, entries: {
     'garden--good': { type: 'story', id: 'garden--good', importPath: './Garden.stories.tsx' },
-    'garden--bad': { type: 'story', id: 'garden--bad', importPath: './Garden.stories.tsx' } } }));
+    'garden--bad': { type: 'story', id: 'garden--bad', importPath: './Garden.stories.tsx' },
+    'garden--played': { type: 'story', id: 'garden--played', importPath: './Garden.stories.tsx' } } }));
   writeFileSync(join(dir, 'iframe.html'), `<!doctype html><style>${css}</style><body><div id="storybook-root"></div><script>
     const id = new URLSearchParams(location.search).get('id'), root = document.getElementById('storybook-root');
-    root.innerHTML = id === 'garden--good' ? ${JSON.stringify(good)} : ${JSON.stringify(bad)};
+    root.innerHTML = id === 'garden--good' ? ${JSON.stringify(good)} : id === 'garden--bad' ? ${JSON.stringify(bad)} : ${JSON.stringify(played)};
+    // One shared tooltip that zooms in, for two kinds of buttons (and ignores reduced motion).
+    document.querySelectorAll('.za, .zb').forEach((b) => { b.onmouseenter = () => document.querySelector('.zt').classList.add('open'); b.onmouseleave = () => document.querySelector('.zt').classList.remove('open'); });
+    // Like Storybook with a play function: its channel, and the content replaced 1 s after load, then 'storyRendered'.
+    if (id === 'garden--played') { const ch = { h: {}, on(e, f) { (this.h[e] ??= []).push(f); }, emit(e) { (this.h[e] ?? []).forEach((f) => f()); } };
+      window.__STORYBOOK_ADDONS_CHANNEL__ = ch; setTimeout(() => { root.innerHTML = ${JSON.stringify(replaced)}; ch.emit('storyRendered'); }, 1500); }
     document.querySelector('.jank')?.addEventListener('mouseenter', () => { const t = performance.now(); while (performance.now() - t < 90); });
     document.querySelector('.stuck')?.addEventListener('mouseenter', (e) => e.target.classList.add('on'));
   </script></body>`);
@@ -289,18 +325,19 @@ async function check() {
   const server = await serve(dir);
   try {
     const list = exceptions(rules), t = Date.now();
-    const res = await inspect(pw, `http://127.0.0.1:${server.address().port}`, ['garden--good', 'garden--bad'], {}, (r) => storyLines(r, list).forEach((l) => console.log(l)));
+    const res = await inspect(pw, `http://127.0.0.1:${server.address().port}`, ['garden--good', 'garden--bad', 'garden--played'], {}, (r) => storyLines(r, list).forEach((l) => console.log(l)));
     const r = report(res, list); console.log(r.text, `\n(${Math.round((Date.now() - t) / 1000)} s)`);
     const got = r.fails.map((f) => `${f.id} ${f.label} ${f.check}`).sort();
     const want = ['garden--bad button "Rake" change', 'garden--bad button "Seeds" shift', 'garden--bad button (no name) name', 'garden--bad button (no name) tooltip',
       'garden--bad element "Moss edit" focus', 'garden--bad button "Prune" end', 'garden--bad button "Sow" smooth', 'garden--bad button "Harvest" motion',
-      'garden--bad button "Weed" leave'].sort();
+      'garden--bad button "Weed" leave', 'garden--bad button "Mulch" motion', 'garden--played button "Feed" change'].sort();
     const missing = want.filter((w) => !got.includes(w)), extra = got.filter((g) => !want.includes(g));
     if (missing.length) console.log('missed:', missing.join('; '));
     if (extra.length) console.log('wrongly failed:', extra.join('; '));
     const rake = r.fails.find((f) => f.label === 'button "Rake"');
-    const ok = !missing.length && !extra.length && !res.broken.length && rake?.copies === 3
-      && res.endless.some((e) => e.startsWith('garden--good: div.spin')) && /transform on button\.harvest/.test(r.fails.find((f) => f.check === 'motion')?.detail);
+    const tool = r.fails.find((f) => f.label === 'button "Mulch"');
+    const ok = !missing.length && !extra.length && !res.broken.length && !res.gone.length && rake?.copies === 3 && tool?.kinds === 2 && /tooltip div\.zt/.test(tool?.detail)
+      && res.endless.some((e) => e.startsWith('garden--good: div.spin')) && /transform on button\.harvest/.test(r.fails.find((f) => f.label === 'button "Harvest"')?.detail);
     if (!ok) { process.exitCode = 1; return; }
     console.log('ok');
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
