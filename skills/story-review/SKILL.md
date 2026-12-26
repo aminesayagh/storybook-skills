@@ -17,7 +17,8 @@ sh scripts/review.sh --project <app folder> --story <id> [--story <id>]... --out
 - Run it in the background (the Bash tool's `run_in_background`), never in the foreground, so the session stays free; its result arrives on its own (validated by the user, 2026-12-26). `--changed` takes the stories changed since main instead of `--story`.
 - It builds Storybook for production once, then runs, one after the other: the speed check (`story-performance`), the behavior check (`story-behavior`), and the pictures. It deletes the build at the end.
 - `--globals`: one set of pictures per theme and per language, with the names the project gives them in `.storybook/preview` (its `globalTypes` or `initialGlobals`). For two themes and two languages, give four: `"theme:light;locale:en"`, `"theme:dark;locale:en"`, and so on.
-- `--width`: the real width of the component's container, when it lives in a narrow panel. A wide window hides the breakpoints of a narrow one.
+- `--width`: the real width of the component's container, when it lives in a narrow panel. A wide window hides the breakpoints of a narrow one. Without `--width`, a story wider than the window (a grid of variations) gets a window as wide as it, so nothing is cut; with it, a wider story is pictured cut, as in the app, and the script says so (`cut: …`): name it in the answer.
+- When no story has a field to type in, an area to scroll or `--actions`, the speed section says speed was not measured: say so too.
 - A component that lists or grows needs its heavy story first (`story-performance`, step 1). Clicks to time and watch go in `--actions`.
 
 ## 2. The look, on the pictures
