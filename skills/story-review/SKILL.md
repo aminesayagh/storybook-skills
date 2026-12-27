@@ -20,16 +20,24 @@ When the project runs its stories as tests (`@storybook/addon-vitest`) and has `
 - **Look changes.** The same story tests can also catch a story whose look changed when nobody asked for it, for example a shared component that moved another one by a few pixels. Vitest's `toMatchScreenshot` keeps a reference picture of each story, fails a story whose picture changed, and saves the new picture beside the difference. Propose this to the project, in `.storybook/preview` (validated by the user, 2026-12-27):
 
   ```ts
-  afterEach: async ({ canvasElement, globals }) => {
+  afterEach: async ({ id, globals, parameters }) => {
     // Only under Vitest: the normal Storybook page has no vitest/browser.
-    if (!(globalThis as { __vitest_browser__?: boolean }).__vitest_browser__) return;
+    if (!(globalThis as { __vitest_browser__?: boolean }).__vitest_browser__ || parameters.lookCheck === 'off') return;
     const [{ page }, { expect }] = await Promise.all([import('vitest/browser'), import('vitest')]);
-    await expect.element(page.elementLocator(canvasElement)).toMatchScreenshot(String(globals.theme ?? 'default'));
+    // The whole page, not the story's area: menus and tooltips float outside it. (documentElement hangs.)
+    const { body } = document;
+    body.style.minHeight = '100vh';
+    try { await expect.element(page.elementLocator(body)).toMatchScreenshot(`${id}-${globals.theme ?? 'default'}`); }
+    finally { body.style.minHeight = ''; }
   },
   ```
 
-  - The reference pictures go in `__screenshots__` folders, committed with the code. They depend on the machine and its fonts (each file name holds the browser and the system), so they are made where they are checked.
-  - Animations off, as above, or a picture is taken in the middle of a fade.
+  - Writing the pictures needs `test.api.allowWrite: true` in the project's Vitest config: the Vitest add-on turns it off by default, and every story then fails with "Couldn't write file to fs" (the command-line flag is ignored). It loosens a safety default, so ask the user before adding it.
+  - The picture's name holds the story's id: with only the theme, all the stories of a file would share one picture. Each theme gets its own picture.
+  - The reference pictures go in `__screenshots__` folders, committed with the code. They depend on the machine and its fonts (each file name holds the browser and the system), so they are made where they are checked. The first run makes them, and every story fails in it: that is normal.
+  - After making them, look at them once: a blank picture passes forever.
+  - Animations off, as above, or a picture is taken in the middle of a fade. A story with a clock, a date or a random value is unstable: fix the value in the story, or give it `parameters: { lookCheck: 'off' }` with the reason in a comment. Two clean runs don't prove a story is stable.
+  - Its cost, on a project of about 180 stories: about 60 % more test time, and about 30 KB per picture. It caught a changed text color and a 2 px gap.
   - A failure is read on its picture and its difference. A change nobody asked for is fixed. An intended change is accepted with the user's yes, with `vitest --update` on that story file. Never accept every failure at once.
 - Changing a project's `.storybook` or Vitest setup is the project's work: propose it, don't do it unasked.
 
