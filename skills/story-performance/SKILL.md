@@ -1,6 +1,6 @@
 ---
 name: story-performance
-description: Check how a component's Storybook stories feel to use (typing, scrolling, clicking), on a production build, at normal speed and on a CPU slowed 4 times, with a script that measures and gives a verdict in plain words. Runs as part of the Storybook look review, after a component's stories are written and their tests pass, before the user gets the story links. Also use when the user asks whether a component is slow, laggy or janky, or to check or measure its performance. Reports first; changes the component's code only with the user's yes.
+description: Check how a component's Storybook stories feel to use (typing, scrolling, clicking) on a production build, at normal speed and on a CPU slowed 4 times, with a script that measures and gives a verdict in plain words. Runs as part of the Storybook look review, after a component's stories are written and their tests pass, before the user gets the story links. Also use when the user asks whether a component is slow, laggy or janky, or to check or measure its performance. Reports first; changes the component's code only with the user's yes.
 ---
 
 # Story performance
@@ -26,6 +26,7 @@ Run the script in the background (the Bash tool's `run_in_background`), never in
 `node scripts/perf.mjs --project <app folder> --changed`, or `--story <id>` for each story. Playwright and Storybook come from the app's own `node_modules`: nothing to install.
 
 - The script builds Storybook for production into a temporary folder and serves it. It stops the server and deletes the folder at the end.
+- Not with a performance add-on in the story tests (tried on 2026-12-27): the play function types and clicks with `userEvent` from `storybook/test`, whose events Chrome's event timing doesn't count. Every story then reports no interaction at all. The add-on's default limits (render count, frame time) also fail big "all variations" stories in development mode.
 - Never judge on `storybook dev`. It runs React in development mode, where times can be ten times worse than real. The dev server is for looking only.
 - It runs one interaction at a time, never in parallel, or they slow each other down.
 - By itself it types in a text field and scrolls a scrolling area. Clicks, and fields it can't find, go in a small JSON file passed with `--actions`:
