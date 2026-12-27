@@ -46,6 +46,18 @@ Global list (the points validated for FigCraft designs on 2026-12-25, which hold
 - Two texts side by side sit on the same line: a time or a count beside a name is not a pixel higher or lower.
 - A text does not run past the edge of the icon or the element above it that it lines up with.
 
+**Beside the design.** When the component has a FigCraft drawing, also compare each story with it, using `story_compare.py` from figcraft-developer-handoff (validated by the user, 2026-12-27):
+
+```sh
+python3 ~/.claude/skills/figcraft-developer-handoff/scripts/story_compare.py <design.figcraft> http://127.0.0.1:<port> <scratch folder>/design \
+  --title "<story title>" --themes light,dark --global theme
+```
+
+- It needs a served production build: `storybook build -o <scratch folder>/sb`, then `python3 -m http.server <free port>` in it. Run both in the background, and stop the server by its pid at the end. It reads the design file and never changes it: never open or drive the user's own FigCraft window.
+- A story finds its drawing by the same short code on both sides: a layer named `C01` in the design, and `data-testid="C01"` in the story, or a story name starting with `C01`. When the component has no codes yet, say so and propose them, rather than skipping the comparison silently.
+- Look at the first pictures of `<scratch folder>/design/index.html` (drawing | story | differences, most different first) before reporting: a difference can come from a fake text or a fake picture in the story, not from the code.
+- Report what differs from the design (a block moved or resized, another color) with a fix proposed. The design leads: the story is fixed, not the drawing, unless the user says otherwise.
+
 ## 4. Report
 
 One short answer, in this order, in plain words, never metric names:
@@ -54,7 +66,7 @@ One short answer, in this order, in plain words, never metric names:
 - speed: "typing feels immediate, even on a slow device", or what lags and why, with a fix proposed;
 - accessibility: "no problem found by the accessibility check", or its failures with a fix proposed for each;
 - behavior: the script's one sentence, or its failures with a fix proposed for each;
-- look: what the lists found, or "nothing found on the review points".
+- look: what the lists found and what differs from the design, or "nothing found on the review points".
 
 Change the component's code only after the user's yes, for every fix the review proposes.
 
