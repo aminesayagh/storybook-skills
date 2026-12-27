@@ -1,20 +1,20 @@
 ---
 name: story-review
-description: Review a component's Storybook stories before giving the user a link to them — the project's story tests first, with its accessibility and performance add-ons' limits on; then one script builds Storybook once and runs the speed check (story-performance), the behavior check (story-behavior) and enlarged pictures of each story in each theme and language; then Claude looks at the pictures through the global list of look points and the project's own list in its Design rules.md. Use every time a story is written or changed and its tests pass, before saying it is done or giving its link, and when the user asks to review a component's stories or its Storybook page. When the user corrects a story's look, propose a new review point.
+description: Review a component's Storybook stories before giving the user a link to them — the accessibility check of the project's story tests first; then one script builds Storybook once and runs the speed check (story-performance), the behavior check (story-behavior) and enlarged pictures of each story in each theme and language; then Claude looks at the pictures through the global list of look points and the project's own list in its Design rules.md. Use every time a story is written or changed and its tests pass, before saying it is done or giving its link, and when the user asks to review a component's stories or its Storybook page. When the user corrects a story's look, propose a new review point.
 ---
 
 # Story review, before giving a link
 
 Story tests prove what a story does, not how it looks, how fast it feels or how it reacts to a real mouse. This review runs before the user gets a link to a story, so they get the links and the three results together, in plain words. The user doesn't have to ask for it.
 
-## 1. The project's story tests, first
+## 1. Accessibility, in the project's story tests
 
-When the project runs its stories as tests (`@storybook/addon-vitest`), run them in the background before the script, with its add-ons' limits switched on in `.storybook/preview` (validated by the user, 2026-12-27):
+When the project runs its stories as tests (`@storybook/addon-vitest`) and has `@storybook/addon-a11y`, run them in the background before the script (validated by the user, 2026-12-27). The add-on runs axe, the standard accessibility checker, after each play function.
 
-- **Accessibility:** `a11y: { test: 'error' }` with `@storybook/addon-a11y`. It runs axe, the standard accessibility checker, after each play function, and a violation fails the story. A story the project can't fix yet gets `test: 'todo'` on that story, with the reason in a comment.
-- **Speed:** the project's performance add-on with its limits (`story-performance`, step 2).
-
-Their failures go in the report: accessibility with the speed and behavior results, each with a fix proposed. Changing a project's `.storybook` setup is the project's work: propose it, don't do it unasked.
+- In the project's `.storybook/preview`: `a11y: { test: 'error' }`, so a violation fails the story.
+- Animations off in the test browser (Playwright's `reducedMotion: 'reduce'`, in the browser settings of `vitest.config`). Otherwise axe measures colors in the middle of a fade, and reports low contrast that isn't there.
+- Fix the causes: a few causes usually explain most of the failing stories. Mark a story `test: 'todo'` only for a cause the project can't fix yet, with the reason in a comment.
+- Changing a project's `.storybook` or Vitest setup is the project's work: propose it, don't do it unasked.
 
 ## 2. The automatic part, in the background
 
