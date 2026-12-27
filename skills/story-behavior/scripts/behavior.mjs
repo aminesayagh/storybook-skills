@@ -41,7 +41,8 @@ const COLLECT = () => {
   const sel = 'button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=tab], [role=checkbox], [role=radio], [role=switch]';
   const pointer = (n) => n && getComputedStyle(n).cursor === 'pointer';
   // What a person can point at: a size, visible, not inert, and not see-through (opacity 0 on it or around it).
-  const shown = (n) => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); if (!(r.width > 0 && r.height > 0 && s.visibility === 'visible') || n.closest('[inert]')) return false;
+  // pointer-events: none (a disabled button, often): nobody can hover it, so it is not checked.
+  const shown = (n) => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); if (!(r.width > 0 && r.height > 0 && s.visibility === 'visible' && s.pointerEvents !== 'none') || n.closest('[inert]')) return false;
     for (let a = n; a && a !== root.parentElement; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
   const list = [...root.querySelectorAll('*')].filter((n) => (n.matches(sel) || (pointer(n) && !pointer(n.parentElement))) && shown(n));
   const keyOf = (n) => `${n.tagName.toLowerCase()}|${n.getAttribute('role') ?? ''}|${[...n.classList].sort().join('.')}`;
@@ -116,9 +117,18 @@ async function settle(p, limit) {
   }
 }
 const until = async (p, fn, limit) => { const t = Date.now(); for (;;) { if (await p.evaluate(fn)) return true; if (Date.now() - t > limit) return false; await p.waitForTimeout(50); } };
-// The mouse away, and the page calm again: animations over and no tooltip left (some close late),
+// Waits until no box of the story moves for 100 ms, up to `limit` ms: a size animated by JavaScript
+// (a layout animation of an animation library) is no animation for settle().
+const STEADY = (limit) => new Promise((done) => {
+  const root = document.querySelector('#storybook-root'), t0 = performance.now();
+  const sig = () => [...root.querySelectorAll('*')].map((n) => `${n.offsetLeft},${n.offsetTop},${n.offsetWidth},${n.offsetHeight}`).join(';');
+  let last = sig(), since = t0;
+  const tick = (t) => { const s = sig(); if (s !== last) { last = s; since = t; } if (t - since >= 100 || t - t0 > limit) done(); else requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+});
+// The mouse away, and the page calm again: animations over, boxes still and no tooltip left (some close late),
 // so that nothing of this element is seen while the next one is hovered.
-async function calm(p) { await p.mouse.move(...AWAY); await settle(p, 5000); await until(p, NOTIPS, 2000); await settle(p, 5000); }
+async function calm(p) { await p.mouse.move(...AWAY); await settle(p, 5000); await until(p, NOTIPS, 2000); await settle(p, 5000); await p.evaluate(STEADY, 1000); }
 const jumps = async (p) => { const f = (await p.evaluate(() => { const r = window.__fr.slice(1); window.__fr = null; return r; })).filter((x) => x > FRAME); return f.length ? `${f.length} frame${f.length > 1 ? 's' : ''} over ${FRAME} ms, longest ${Math.round(Math.max(...f))} ms` : ''; };
 
 // Before the page's scripts: catch Storybook's channel as it is set, to know when the story,
@@ -307,12 +317,12 @@ async function check() {
     .wrap{display:flex;flex:1;min-width:0}
     .list{height:60px;overflow-y:auto;scroll-timeline:--list}.shade{height:4px;background:#000;animation:shade linear both;animation-timeline:--list}@keyframes shade{from{opacity:0}to{opacity:.3}}
     .line{width:400px}.reveal{position:absolute;top:0;right:0;opacity:0}.line:hover .reveal,.line:focus-within .reveal{position:static;opacity:1}`;
-  const good = `<button class="ok">Water</button><span><button class="icon" aria-label="Delete">${icon}</button><span role="tooltip" class="tip">Delete</span></span>
+  const good = `<div class="jsgrow"></div><button class="ok">Water</button><span><button class="icon" aria-label="Delete">${icon}</button><span role="tooltip" class="tip">Delete</span></span>
     <button disabled>Sold out</button><div class="row" tabindex="0">Fern <span class="act">edit</span></div><button class="ok lift">Plant</button><div class="spin"></div>
     <div class="card">Tulip <button class="ok more">More</button> <span class="act">edit</span></div><button class="ok photo">${photo}</button>
     <div style="display:flex;width:260px"><span class="txt">A very long plant name that does not fit in the row</span><button class="ok pin">Pin<span class="star"> *</span></button></div>
     <div style="display:flex;width:260px"><button class="ok wrap"><span class="txt">Another plant name far too long for its row</span></button><button class="ok pin2 pin">Pin<span class="star"> *</span></button></div>
-    <div class="list"><div class="shade"></div>${'<p>Rose bed</p>'.repeat(6)}</div><div class="line"><button class="ok title">Rose</button><button class="ok reveal">Share</button></div>`;
+    <button class="shut" disabled style="pointer-events:none">Closed</button><div class="list"><div class="shade"></div>${'<p>Rose bed</p>'.repeat(6)}</div><div class="line"><button class="ok title">Rose</button><button class="ok reveal">Share</button></div>`;
   const bad = `${'<button class="plain">Rake</button>'.repeat(3)}<button class="compost">Compost</button><button class="ok grow">Seeds</button><p>Next row</p><button class="icon">${icon}</button>
     <div class="row">Moss <span class="act">edit</span></div><button class="slow">Prune</button><button class="jank">Sow</button>
     <button class="harvest">Harvest</button><button class="ok stuck">Weed</button><button class="ok za">Mulch</button><button class="ok zb">Hoe</button><div role="tooltip" class="zt">Garden tool</div>`;
@@ -329,6 +339,8 @@ async function check() {
     // Like Storybook with a play function: its channel, and the content replaced 1 s after load, then 'storyRendered'.
     if (id === 'garden--played') { const ch = { h: {}, on(e, f) { (this.h[e] ??= []).push(f); }, emit(e) { (this.h[e] ?? []).forEach((f) => f()); } };
       window.__STORYBOOK_ADDONS_CHANNEL__ = ch; setTimeout(() => { root.innerHTML = ${JSON.stringify(replaced)}; ch.emit('storyRendered'); }, 1500); }
+    // A box grown by JavaScript for 0.6 s after load, as a layout animation does: everything below it moves.
+    const g = document.querySelector('.jsgrow'), g0 = performance.now(); if (g) requestAnimationFrame(function f(t) { g.style.height = Math.min(20, (t - g0) / 30) + 'px'; if (t - g0 < 600) requestAnimationFrame(f); });
     document.querySelector('.jank')?.addEventListener('mouseenter', () => { const t = performance.now(); while (performance.now() - t < 90); });
     document.querySelector('.stuck')?.addEventListener('mouseenter', (e) => e.target.classList.add('on'));
   </script></body>`);
