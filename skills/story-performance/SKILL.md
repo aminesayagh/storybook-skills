@@ -19,7 +19,24 @@ A component that lists or grows (a list, a feed, a chat, a table, comments) is j
 - When there is none, write it next to the component's other stories, with invented but realistic items, and tell the user it was added and why.
 - A component of fixed size needs no heavy story.
 
-## 2. Measure
+## 2. First, the project's own story tests
+
+Many projects already measure speed inside their story tests, with a performance add-on: for example GitHub's `@github-ui/storybook-addon-performance-panel`, under `@storybook/addon-vitest`. When the project has one, use it before the script (validated by the user, 2026-12-27):
+
+- Its limits go in `.storybook/preview`, in the project:
+
+  ```ts
+  parameters: { performancePanel: { report: true, failOnError: true, budgets: { inpMs: { warning: 100, error: 200 } } } }
+  ```
+
+  `inpMs` is the time from an input to the screen. 100 and 200 ms are the limits of step 4. The add-on marks this test mode as experimental.
+- Run the project's story tests in the background. A story fails when one of its interactions passes 200 ms.
+- The add-on measures only what the story's play function does. A story without interaction gets `insufficient-data`, which is no failure. A story whose speed matters (typing, a long list) needs its play function to do that interaction.
+- These tests run React in development mode, which is slower than real. A pass there holds. A failure is confirmed with the script (step 3) on the production build before it is called a fix.
+
+The script still does what the add-on can't: the run on a slow device, and the interactions it drives by itself.
+
+## 3. Measure on a slow device
 
 Run the script in the background (the Bash tool's `run_in_background`), never in the foreground: a build and a run take from several seconds to a few minutes, and the session must stay free for the user and for other work meanwhile (validated by the user, 2026-12-26). Don't poll it: its result arrives on its own when it ends. Then read it and report.
 
@@ -38,7 +55,7 @@ Run the script in the background (the Bash tool's `run_in_background`), never in
 - An action that can't start within 5 seconds is reported as "could not run" with its reason; the others still run, and the script ends with exit 1.
 - Each interaction is measured at normal speed and with the CPU slowed 4 times, which stands for a slow device. The script records the time from input to screen (median and worst) and the frames over 50 ms.
 
-## 3. Verdict
+## 4. Verdict
 
 Judged on the slowed run (validated by the user, 2026-12-26):
 
@@ -52,7 +69,7 @@ Scrolling has no input event, so it is judged by its longest frame. When the ver
 
 The script measures neither the network nor the page around the component. Say so when it matters.
 
-## 4. Report, then ask
+## 5. Report, then ask
 
 - Give the result per story and per interaction in plain words, with the story links.
 - For a "fix", name the cause from the profile in one sentence, and propose a change. Change the component's code only after the user's yes, because a speed fix often adds code and the user decides whether the gain is worth it.
