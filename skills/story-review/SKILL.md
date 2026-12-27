@@ -1,13 +1,13 @@
 ---
 name: story-review
-description: Review a component's Storybook stories before giving the user a link to them — the accessibility check of the project's story tests first; then one script builds Storybook once and runs the speed check (story-performance), the behavior check (story-behavior) and enlarged pictures of each story in each theme and language; then Claude looks at the pictures through the global list of look points and the project's own list in its Design rules.md. Use every time a story is written or changed and its tests pass, before saying it is done or giving its link, and when the user asks to review a component's stories or its Storybook page. When the user corrects a story's look, propose a new review point.
+description: Review a component's Storybook stories before giving the user a link to them — the accessibility and look-change checks of the project's story tests first; then one script builds Storybook once and runs the speed check (story-performance), the behavior check (story-behavior) and enlarged pictures of each story in each theme and language; then Claude looks at the pictures through the global list of look points and the project's own list in its Design rules.md. Use every time a story is written or changed and its tests pass, before saying it is done or giving its link, and when the user asks to review a component's stories or its Storybook page. When the user corrects a story's look, propose a new review point.
 ---
 
 # Story review, before giving a link
 
 Story tests prove what a story does, not how it looks, how fast it feels or how it reacts to a real mouse. This review runs before the user gets a link to a story, so they get the links and the three results together, in plain words. The user doesn't have to ask for it.
 
-## 1. Accessibility, in the project's story tests
+## 1. Accessibility and look changes, in the project's story tests
 
 When the project runs its stories as tests (`@storybook/addon-vitest`) and has `@storybook/addon-a11y`, run them in the background before the script (validated by the user, 2026-12-27). The add-on runs axe, the standard accessibility checker, after each play function.
 
@@ -17,6 +17,20 @@ When the project runs its stories as tests (`@storybook/addon-vitest`) and has `
 - Read axe's *incomplete* results too, not only its violations. When another element covers a text, axe can't measure its contrast and reports it as incomplete, so a really weak contrast can pass.
 - Fix the causes: a few causes usually explain most of the failing stories. Mark a story `test: 'todo'` only for a cause the project can't fix yet, with the reason in a comment.
 - Known false alarms, exempted on the story or the element with a comment (`a11y: { config: { rules: [{ id, enabled: false }] } }`): `scrollable-region-focusable` on a list driven from a text field (`aria-activedescendant`), `landmark-no-duplicate-main` on a page that shows several copies of one screen, and `aria-valid-attr-value` inside a third-party component whose row and column numbers start at 0.
+- **Look changes.** The same story tests can also catch a story whose look changed when nobody asked for it, for example a shared component that moved another one by a few pixels. Vitest's `toMatchScreenshot` keeps a reference picture of each story, fails a story whose picture changed, and saves the new picture beside the difference. Propose this to the project, in `.storybook/preview` (validated by the user, 2026-12-27):
+
+  ```ts
+  afterEach: async ({ canvasElement, globals }) => {
+    // Only under Vitest: the normal Storybook page has no vitest/browser.
+    if (!(globalThis as { __vitest_browser__?: boolean }).__vitest_browser__) return;
+    const [{ page }, { expect }] = await Promise.all([import('vitest/browser'), import('vitest')]);
+    await expect.element(page.elementLocator(canvasElement)).toMatchScreenshot(String(globals.theme ?? 'default'));
+  },
+  ```
+
+  - The reference pictures go in `__screenshots__` folders, committed with the code. They depend on the machine and its fonts (each file name holds the browser and the system), so they are made where they are checked.
+  - Animations off, as above, or a picture is taken in the middle of a fade.
+  - A failure is read on its picture and its difference. A change nobody asked for is fixed. An intended change is accepted with the user's yes, with `vitest --update` on that story file. Never accept every failure at once.
 - Changing a project's `.storybook` or Vitest setup is the project's work: propose it, don't do it unasked.
 
 ## 2. The automatic part, in the background
@@ -53,6 +67,7 @@ One short answer, in this order, in plain words, never metric names:
 - the links to the stories;
 - speed: "typing feels immediate, even on a slow device", or what lags and why, with a fix proposed;
 - accessibility: "no problem found by the accessibility check", or its failures with a fix proposed for each;
+- look changes: the stories whose picture changed, each with "intended?" asked, or "no story changed its look";
 - behavior: the script's one sentence, or its failures with a fix proposed for each;
 - look: what the lists found, or "nothing found on the review points".
 
