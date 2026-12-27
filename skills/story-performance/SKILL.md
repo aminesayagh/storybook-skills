@@ -1,6 +1,6 @@
 ---
 name: story-performance
-description: Check how a component's Storybook stories feel to use (typing, scrolling, clicking), on a production build, at normal speed and on a CPU slowed 4 times, with a script that measures and gives a verdict in plain words. Runs as part of the Storybook look review, after a component's stories are written and their tests pass, before the user gets the story links. Also use when the user asks whether a component is slow, laggy or janky, or to check or measure its performance. Reports first; changes the component's code only with the user's yes.
+description: Check how a component's Storybook stories feel to use (typing, scrolling, clicking) — first with the project's performance add-on in its story tests when it has one, then with a script on a production build, at normal speed and on a CPU slowed 4 times, with a script that measures and gives a verdict in plain words. Runs as part of the Storybook look review, after a component's stories are written and their tests pass, before the user gets the story links. Also use when the user asks whether a component is slow, laggy or janky, or to check or measure its performance. Reports first; changes the component's code only with the user's yes.
 ---
 
 # Story performance

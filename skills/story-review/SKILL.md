@@ -1,13 +1,22 @@
 ---
 name: story-review
-description: Review a component's Storybook stories before giving the user a link to them — one script builds Storybook once and runs the speed check (story-performance), the behavior check (story-behavior) and enlarged pictures of each story in each theme and language; then Claude looks at the pictures through the global list of look points and the project's own list in its Design rules.md. Use every time a story is written or changed and its tests pass, before saying it is done or giving its link, and when the user asks to review a component's stories or its Storybook page. When the user corrects a story's look, propose a new review point.
+description: Review a component's Storybook stories before giving the user a link to them — the project's story tests first, with its accessibility and performance add-ons' limits on; then one script builds Storybook once and runs the speed check (story-performance), the behavior check (story-behavior) and enlarged pictures of each story in each theme and language; then Claude looks at the pictures through the global list of look points and the project's own list in its Design rules.md. Use every time a story is written or changed and its tests pass, before saying it is done or giving its link, and when the user asks to review a component's stories or its Storybook page. When the user corrects a story's look, propose a new review point.
 ---
 
 # Story review, before giving a link
 
 Story tests prove what a story does, not how it looks, how fast it feels or how it reacts to a real mouse. This review runs before the user gets a link to a story, so they get the links and the three results together, in plain words. The user doesn't have to ask for it.
 
-## 1. The automatic part, in the background
+## 1. The project's story tests, first
+
+When the project runs its stories as tests (`@storybook/addon-vitest`), run them in the background before the script, with its add-ons' limits switched on in `.storybook/preview` (validated by the user, 2026-12-27):
+
+- **Accessibility:** `a11y: { test: 'error' }` with `@storybook/addon-a11y`. It runs axe, the standard accessibility checker, after each play function, and a violation fails the story. A story the project can't fix yet gets `test: 'todo'` on that story, with the reason in a comment.
+- **Speed:** the project's performance add-on with its limits (`story-performance`, step 2).
+
+Their failures go in the report: accessibility with the speed and behavior results, each with a fix proposed. Changing a project's `.storybook` setup is the project's work: propose it, don't do it unasked.
+
+## 2. The automatic part, in the background
 
 ```sh
 sh scripts/review.sh --project <app folder> --story <id> [--story <id>]... --out <scratch folder>/pictures \
@@ -21,7 +30,7 @@ sh scripts/review.sh --project <app folder> --story <id> [--story <id>]... --out
 - When no story has a field to type in, an area to scroll or `--actions`, the speed section says speed was not measured: say so too.
 - A component that lists or grows needs its heavy story first (`story-performance`, step 1). Clicks to time and watch go in `--actions`.
 
-## 2. The look, on the pictures
+## 3. The look, on the pictures
 
 The pictures are at scale 2, of the story's own area, taken once its play function has ended. Look at each one, then:
 
@@ -34,18 +43,19 @@ Global list (the points validated for FigCraft designs on 2026-12-25, which hold
 - Two texts side by side sit on the same line: a time or a count beside a name is not a pixel higher or lower.
 - A text does not run past the edge of the icon or the element above it that it lines up with.
 
-## 3. Report
+## 4. Report
 
 One short answer, in this order, in plain words, never metric names:
 
 - the links to the stories;
 - speed: "typing feels immediate, even on a slow device", or what lags and why, with a fix proposed;
+- accessibility: "no problem found by the accessibility check", or its failures with a fix proposed for each;
 - behavior: the script's one sentence, or its failures with a fix proposed for each;
 - look: what the lists found, or "nothing found on the review points".
 
 Change the component's code only after the user's yes, for every fix the review proposes.
 
-## 4. When the user corrects a story's look
+## 5. When the user corrects a story's look
 
 After the answer, propose a review point, as the FigCraft look review does: one sentence, with the user's words and the date. If the user approves, ask whether it is **global** (every project) or **for this project**.
 
