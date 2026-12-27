@@ -11,6 +11,7 @@ Examples in this repository are invented.
 | [component-variations](skills/component-variations/SKILL.md) | Lists a component's variations in text and asks four questions of each, before anything is drawn; writes the confirmed list to `Variations/<Component>.md` in the project's notes vault; `variations.py` compares it with the design and the stories. |
 | [story-performance](skills/story-performance/SKILL.md) | Checks how a component's stories feel to use (typing, scrolling, clicking) on a production build, at normal speed and on a CPU slowed 4 times; `perf.mjs` measures and gives a verdict in plain words. Part of the Storybook look review. |
 | [story-behavior](skills/story-behavior/SKILL.md) | Checks automatically, pass or fail, that hovers, focus, tooltips and animations of a component's stories behave right with a real mouse and keyboard; `behavior.mjs` does it on a production build. Exceptions live in the project's `Design rules.md`. |
+| [story-review](skills/story-review/SKILL.md) | Reviews a component's stories before their link is given: `review.sh` builds Storybook once and runs the speed check, the behavior check and enlarged pictures in each theme and language; Claude then looks at the pictures through the global list and the project's `Design rules.md`. |
 
 ## Install
 

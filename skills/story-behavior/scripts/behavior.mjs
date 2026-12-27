@@ -123,7 +123,7 @@ const jumps = async (p) => { const f = (await p.evaluate(() => { const r = windo
 
 // Before the page's scripts: catch Storybook's channel as it is set, to know when the story,
 // its play function included, has finished rendering ('storyRendered', or an error).
-const WATCH = () => {
+export const WATCH = () => {
   let ch; Object.defineProperty(window, '__STORYBOOK_ADDONS_CHANNEL__', { configurable: true, get: () => ch, set: (v) => {
     ch = v; window.__sbChannel = true; const done = () => { window.__sbDone = true; };
     ['storyRendered', 'storyErrored', 'storyThrewException', 'playFunctionThrewException', 'storyMissing'].forEach((e) => v?.on?.(e, done)); } });
@@ -269,7 +269,7 @@ export function report(res, list = []) {
   const fails = res.fails.filter((f) => !excused(f, list)), skipped = res.fails.length - fails.length, out = [];
   const bad = fails.length + res.broken.length;
   if (bad) out.push(`${bad} problem${bad > 1 ? 's' : ''} (listed above). Everything else passed: ${res.count} elements in ${res.stories} stories, on hover, leaving, focus, tooltips, animations and reduced motion.`);
-  else out.push(`All ${res.count} elements of ${res.stories} stories behave right on hover, on focus and in their animations.`);
+  else out.push(`${res.count === 1 ? 'The 1 element' : `All ${res.count} elements`} of ${res.stories === 1 ? 'the story' : `${res.stories} stories`} ${res.count === 1 ? 'behaves' : 'behave'} right on hover, on focus and in their animations.`);
   if (res.gone.length) out.push(`Gone before they could be checked (the story replaced them): ${res.gone.join('; ')}.`);
   if (res.endless.length) out.push(`Endless animations, not failed: ${[...new Set(res.endless)].join('; ')}.`);
   if (skipped) out.push(`${skipped} known exception${skipped > 1 ? 's' : ''} from the project's Design rules.md left out.`);

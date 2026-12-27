@@ -171,6 +171,9 @@ export function report({ rows }) {
     out.push(`${x.id} (${x.parts} parts), ${label(x.a)}: ${x.v.toUpperCase()}, ${words(x.a, x.v)}`,
       `    normal speed: ${cell(n)}`, `    ${SLOW}x slower:   ${cell(s)}`, ...(x.r.top ? ['    where the time goes, slowed (own time):', ...x.r.top] : []));
   }
+  const none = rows.filter((x) => x.none).length;
+  if (none) out.push(none === rows.length ? 'Speed was not measured: no story had a field to type in or an area to scroll, and no --actions were given.'
+    : `Speed was not measured for ${none} of the ${rows.length} stories (nothing to try).`);
   return out.join('\n');
 }
 
