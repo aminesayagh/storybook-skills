@@ -13,7 +13,10 @@ When the project runs its stories as tests (`@storybook/addon-vitest`) and has `
 
 - In the project's `.storybook/preview`: `a11y: { test: 'error' }`, so a violation fails the story.
 - Animations off in the test browser (Playwright's `reducedMotion: 'reduce'`, in the browser settings of `vitest.config`). Otherwise axe measures colors in the middle of a fade, and reports low contrast that isn't there.
+- In each theme the project has, dark included: a text color inherited from the page can make a button unreadable in dark only.
+- Read axe's *incomplete* results too, not only its violations. When another element covers a text, axe can't measure its contrast and reports it as incomplete, so a really weak contrast can pass.
 - Fix the causes: a few causes usually explain most of the failing stories. Mark a story `test: 'todo'` only for a cause the project can't fix yet, with the reason in a comment.
+- Known false alarms, exempted on the story or the element with a comment (`a11y: { config: { rules: [{ id, enabled: false }] } }`): `scrollable-region-focusable` on a list driven from a text field (`aria-activedescendant`), `landmark-no-duplicate-main` on a page that shows several copies of one screen, and `aria-valid-attr-value` inside a third-party component whose row and column numbers start at 0.
 - Changing a project's `.storybook` or Vitest setup is the project's work: propose it, don't do it unasked.
 
 ## 2. The automatic part, in the background
