@@ -57,7 +57,7 @@ sh scripts/review.sh --project <app folder> --story <id> [--story <id>]... --out
 
 ## 3. The look, on the pictures
 
-The pictures are at scale 2, of the story's own area, taken once its play function has ended. Look at each one, then:
+The pictures are at scale 2, of the story's own area, taken once its play function has ended. A story with a part drawn outside its area (a toast, a menu, a dialog) gets a picture of the whole page instead, and a note says so. Look at each one, then:
 
 1. Go through each point of the **global list** below.
 2. Then each point of the **project's list**: the project's `Design rules.md`, in its folder of the notes vault (beside `Index.md`). Its points apply to the design and to the stories; the `## Storybook` section holds those for stories only. Its `## Behavior exceptions` table is for the behavior check, not for this list. There may be no file yet.
