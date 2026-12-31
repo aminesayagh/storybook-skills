@@ -9,6 +9,8 @@ Story tests can all pass while a hover is broken: Testing Library's `userEvent` 
 
 Whether a click gives the right result stays in each story's own test (its play function), since only the story knows it.
 
+The story's area is `#storybook-root` plus the parts a library draws directly in the page (toasts, menus, dialogs, popovers); Storybook's own screens are left out. A problem in such a part is printed "in a floating part, outside the story". Never edit the script to change its root: `~/.claude/skills/story-behavior` is a link to the repository, so a `cp -r` copy is the repository itself.
+
 ## When
 
 - After a component's stories are written and their tests pass, before the user is asked to look at Storybook, together with `story-performance`. The Storybook look review calls both.

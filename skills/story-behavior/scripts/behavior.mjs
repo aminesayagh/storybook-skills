@@ -35,16 +35,27 @@ const SAY = {
   motion: (x) => `something still moves with reduced motion on (${x.detail})`,
 };
 
+// Before the page's scripts: the story's area is #storybook-root, and the floating parts a library puts
+// directly in the page (toasts, menus, dialogs, popovers), not inside it. Storybook's own elements are left out.
+export const ROOTS = () => {
+  window.__sbRoots = () => {
+    const main = document.querySelector('#storybook-root');
+    const floating = [...document.body.children].filter((n) => n !== main && !/^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/.test(n.tagName)
+      && !/^storybook-/.test(n.id) && ![...n.classList].some((c) => c.startsWith('sb-')));
+    return [main, ...floating].filter(Boolean);
+  };
+};
+
 // In the page: tags every element a person points at; one key per kind of element (tag, role, classes).
 const COLLECT = () => {
-  const root = document.querySelector('#storybook-root');
+  const roots = window.__sbRoots(), main = roots[0];
   const sel = 'button, a[href], summary, [role=button], [role=link], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option], [role=tab], [role=checkbox], [role=radio], [role=switch]';
   const pointer = (n) => n && getComputedStyle(n).cursor === 'pointer';
   // What a person can point at: a size, visible, not inert, and not see-through (opacity 0 on it or around it).
   // pointer-events: none (a disabled button, often): nobody can hover it, so it is not checked.
   const shown = (n) => { const r = n.getBoundingClientRect(), s = getComputedStyle(n); if (!(r.width > 0 && r.height > 0 && s.visibility === 'visible' && s.pointerEvents !== 'none') || n.closest('[inert]')) return false;
-    for (let a = n; a && a !== root.parentElement; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
-  const list = [...root.querySelectorAll('*')].filter((n) => (n.matches(sel) || (pointer(n) && !pointer(n.parentElement))) && shown(n));
+    for (let a = n; a && a !== document.body; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
+  const list = roots.flatMap((r) => [...r.querySelectorAll('*')]).filter((n) => (n.matches(sel) || (pointer(n) && !pointer(n.parentElement))) && shown(n));
   const keyOf = (n) => `${n.tagName.toLowerCase()}|${n.getAttribute('role') ?? ''}|${[...n.classList].sort().join('.')}`;
   return list.map((n, i) => {
     n.dataset.sbBehavior = i;
@@ -56,26 +67,26 @@ const COLLECT = () => {
     const iconOnly = !n.textContent.trim() && (!!n.querySelector('svg') || [...n.querySelectorAll('img')].some((m) => m.getBoundingClientRect().width <= 24));
     let up = n.parentElement; while (up && !list.includes(up)) up = up.parentElement;
     return { i, key: keyOf(n), parentKey: up ? keyOf(up) : null, label: name ? `${role} "${name}"` : `${role} (no name)`, named: !!name, iconOnly,
-      disabled: n.disabled === true || n.getAttribute('aria-disabled') === 'true' };
+      disabled: n.disabled === true || n.getAttribute('aria-disabled') === 'true', floating: !main?.contains(n) };
   });
 };
 
 // In the page: what the element, its inside and its ancestors look like, and where everything else is.
 const SNAP = (i) => {
   const PROPS = ['color', 'background-color', 'background-image', 'border-top-color', 'border-bottom-color', 'border-left-color', 'border-right-color', 'opacity', 'visibility', 'display', 'box-shadow', 'text-decoration-line', 'transform', 'outline-style', 'outline-color', 'filter', 'fill', 'stroke', 'width', 'height'];
-  const root = document.querySelector('#storybook-root'), el = document.querySelector(`[data-sb-behavior="${i}"]`);
+  const roots = window.__sbRoots(), all = roots.flatMap((r) => [...r.querySelectorAll('*')]), el = document.querySelector(`[data-sb-behavior="${i}"]`);
   const inside = [...el.querySelectorAll('*')], up = [];
-  for (let n = el.parentElement; n && n !== root.parentElement; n = n.parentElement) up.push(n);
+  for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) up.push(n);
   const style = (n) => { const s = getComputedStyle(n); return PROPS.map((p) => s.getPropertyValue(p)).join('|'); };
   const seen = (n) => { const s = getComputedStyle(n), r = n.getBoundingClientRect(); return s.display !== 'none' && s.visibility === 'visible' && +s.opacity > 0 && r.width > 0 && r.height > 0; };
   const group = new Set([el, ...inside, ...up]);
   // Layout boxes (offset*), which ignore transforms: a spinner turning is not a part moving.
-  const others = [...root.querySelectorAll('*')].filter((n) => n instanceof HTMLElement && !group.has(n) && !n.closest('[role=tooltip]'));
+  const others = all.filter((n) => n instanceof HTMLElement && !group.has(n) && !n.closest('[role=tooltip]'));
   // Boxes holding a text cut with an ellipsis (the text itself or any box around it, up to the root).
   const cut = new Set();
-  for (const t of root.querySelectorAll('*')) if (getComputedStyle(t).textOverflow === 'ellipsis') for (let n = t; n && n !== root; n = n.parentElement) cut.add(n);
+  for (const t of all) if (getComputedStyle(t).textOverflow === 'ellipsis') for (let n = t; n && !roots.includes(n); n = n.parentElement) cut.add(n);
   // Visible to a person: its own and every ancestor's opacity above 0, visibility visible, a size.
-  const visible = (n) => { if (!n.offsetWidth || !n.offsetHeight || getComputedStyle(n).visibility !== 'visible') return false; for (let a = n; a && a !== root.parentElement; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
+  const visible = (n) => { if (!n.offsetWidth || !n.offsetHeight || getComputedStyle(n).visibility !== 'visible') return false; for (let a = n; a && a !== document.body; a = a.parentElement) if (+getComputedStyle(a).opacity === 0) return false; return true; };
   return {
     styles: [el, ...inside, ...up].map(style),
     seen: inside.map(seen),
@@ -120,8 +131,8 @@ const until = async (p, fn, limit) => { const t = Date.now(); for (;;) { if (awa
 // Waits until no box of the story moves for 100 ms, up to `limit` ms: a size animated by JavaScript
 // (a layout animation of an animation library) is no animation for settle().
 const STEADY = (limit) => new Promise((done) => {
-  const root = document.querySelector('#storybook-root'), t0 = performance.now();
-  const sig = () => [...root.querySelectorAll('*')].map((n) => `${n.offsetLeft},${n.offsetTop},${n.offsetWidth},${n.offsetHeight}`).join(';');
+  const t0 = performance.now();
+  const sig = () => window.__sbRoots().flatMap((r) => [...r.querySelectorAll('*')]).map((n) => `${n.offsetLeft},${n.offsetTop},${n.offsetWidth},${n.offsetHeight}`).join(';');
   let last = sig(), since = t0;
   const tick = (t) => { const s = sig(); if (s !== last) { last = s; since = t; } if (t - since >= 100 || t - t0 > limit) done(); else requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
@@ -142,6 +153,7 @@ export const WATCH = () => {
 async function open(browser, base, id, reduce) {
   const p = await browser.newPage({ viewport: VIEW });
   await p.addInitScript(WATCH);
+  await p.addInitScript(ROOTS);
   if (reduce) await p.emulateMedia({ reducedMotion: 'reduce' });
   await p.goto(`${base}/iframe.html?id=${encodeURIComponent(id)}&viewMode=story`);
   await p.locator('#storybook-root > *').first().waitFor({ timeout: 30000 });
@@ -223,7 +235,7 @@ async function story(browser, base, id, acts) {
   // One copy of each kind of element: an "all variations" story repeats them many times.
   const copies = {}; els.forEach((x) => { copies[x.key] = (copies[x.key] ?? 0) + 1; });
   const one = els.filter((x, n) => els.findIndex((y) => y.key === x.key) === n);
-  const fail = (x, check, detail, part) => fails.push({ id, i: x.i, label: x.label, key: x.key, parentKey: x.parentKey, copies: copies[x.key] ?? 1, check, disabled: x.disabled, detail, part });
+  const fail = (x, check, detail, part) => fails.push({ id, i: x.i, label: x.label, floating: x.floating, key: x.key, parentKey: x.parentKey, copies: copies[x.key] ?? 1, check, disabled: x.disabled, detail, part });
   await spread(browser, base, id, one, false, (p, x) => hover(p, x, fail, endless));
   await spread(browser, base, id, one, true, (p, x) => still(p, x, fail));
   const p = await open(browser, base, id, false);
@@ -270,7 +282,7 @@ export function exceptions(md) {
     .map(([story, element, check, reason]) => ({ story, element, check, reason }));
 }
 const excused = (f, list) => list.some((e) => (e.story === '*' || e.story === f.id) && (e.element === '*' || e.element === f.label) && e.check === f.check && e.reason);
-const line = (f) => `- ${f.id}, ${f.label}${f.kinds > 1 ? ` (seen on ${f.kinds} kinds of elements)` : f.copies > 1 ? ` (and its ${f.copies - 1} other copies)` : ''}: ${SAY[f.check](f)}  [${f.check}]`;
+const line = (f) => `- ${f.id}, ${f.label}${f.floating ? ' (in a floating part, outside the story)' : ''}${f.kinds > 1 ? ` (seen on ${f.kinds} kinds of elements)` : f.copies > 1 ? ` (and its ${f.copies - 1} other copies)` : ''}: ${SAY[f.check](f)}  [${f.check}]`;
 
 // Printed as each story ends, so that a stopped run keeps what was done.
 export const storyLines = (r, list = []) => (r.broken ? [`- ${r.broken}`] : [...r.fails.filter((f) => !excused(f, list)).map(line), ...r.stuck.map((b) => `- ${b}`)]);
@@ -341,6 +353,8 @@ async function check() {
       window.__STORYBOOK_ADDONS_CHANNEL__ = ch; setTimeout(() => { root.innerHTML = ${JSON.stringify(replaced)}; ch.emit('storyRendered'); }, 1500); }
     // A box grown by JavaScript for 0.6 s after load, as a layout animation does: everything below it moves.
     const g = document.querySelector('.jsgrow'), g0 = performance.now(); if (g) requestAnimationFrame(function f(t) { g.style.height = Math.min(20, (t - g0) / 30) + 'px'; if (t - g0 < 600) requestAnimationFrame(f); });
+    // A toast a library draws outside the story, and a Storybook screen that is not part of the story.
+    if (id === 'garden--bad') document.body.insertAdjacentHTML('beforeend', '<div class="toast" role="status"><button class="ok">Undo</button><button class="flat">Dismiss</button></div><div class="sb-errordisplay"><button class="debug">Debug</button></div>');
     document.querySelector('.jank')?.addEventListener('mouseenter', () => { const t = performance.now(); while (performance.now() - t < 90); });
     document.querySelector('.stuck')?.addEventListener('mouseenter', (e) => e.target.classList.add('on'));
   </script></body>`);
@@ -352,14 +366,16 @@ async function check() {
     const r = report(res, list); console.log(r.text, `\n(${Math.round((Date.now() - t) / 1000)} s)`);
     const got = r.fails.map((f) => `${f.id} ${f.label} ${f.check}`).sort();
     const want = ['garden--bad button "Rake" change', 'garden--bad button "Seeds" shift', 'garden--bad button (no name) name', 'garden--bad button (no name) tooltip',
-      'garden--bad element "Moss edit" focus', 'garden--bad button "Prune" end', 'garden--bad button "Sow" smooth', 'garden--bad button "Harvest" motion',
+      'garden--bad element "Moss edit" focus', 'garden--bad button "Dismiss" change', 'garden--bad button "Prune" end', 'garden--bad button "Sow" smooth', 'garden--bad button "Harvest" motion',
       'garden--bad button "Weed" leave', 'garden--bad button "Mulch" motion', 'garden--played button "Feed" change'].sort();
     const missing = want.filter((w) => !got.includes(w)), extra = got.filter((g) => !want.includes(g));
     if (missing.length) console.log('missed:', missing.join('; '));
     if (extra.length) console.log('wrongly failed:', extra.join('; '));
     const rake = r.fails.find((f) => f.label === 'button "Rake"');
     const tool = r.fails.find((f) => f.label === 'button "Mulch"');
-    const ok = !missing.length && !extra.length && !res.broken.length && !res.gone.length && rake?.copies === 3 && tool?.kinds === 2 && /tooltip div\.zt/.test(tool?.detail)
+    const dismiss = r.fails.find((f) => f.label === 'button "Dismiss"'), floating = dismiss?.floating && /in a floating part/.test(line(dismiss));
+    if (!floating) console.log('the toast outside the story is not named as a floating part');
+    const ok = floating && !missing.length && !extra.length && !res.broken.length && !res.gone.length && rake?.copies === 3 && tool?.kinds === 2 && /tooltip div\.zt/.test(tool?.detail)
       && res.endless.some((e) => e.startsWith('garden--good: div.spin')) && /transform on button\.harvest/.test(r.fails.find((f) => f.label === 'button "Harvest"')?.detail);
     if (!ok) { process.exitCode = 1; return; }
     console.log('ok');
